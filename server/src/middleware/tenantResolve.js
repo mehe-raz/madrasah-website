@@ -68,14 +68,21 @@ const SAFE_SCHEMA_NAME = /^[a-z][a-z0-9_]*$/;
 // like the tenantResolve middleware below does for normal Host-routed
 // requests. Used directly by routes/backup.js for the one route that can't
 // rely on Host-based routing (see isSkippedPath above).
-async function withTenantByCode(code, fn) {
+//
+// `options.allowInactive` skips the "is this institution allowed to use the
+// system right now" check (suspended / cancelled / expired trial or
+// subscription). It exists ONLY for company-side jobs that must still be able
+// to read a suspended or expired institution's data — e.g. the company backup
+// copy (lib/companyBackup.js): an institution that stopped paying must not
+// silently lose its backups. Never pass it for anything user-facing.
+async function withTenantByCode(code, fn, options = {}) {
   const institution = await registryDb.getInstitutionByCode(code);
   if (!institution) {
     const err = new Error("প্রতিষ্ঠান খুঁজে পাওয়া যায়নি");
     err.status = 404;
     throw err;
   }
-  if (!registryDb.isAccessAllowed(institution)) {
+  if (!options.allowInactive && !registryDb.isAccessAllowed(institution)) {
     const messages = {
       suspended: "এই অ্যাকাউন্টটি সাসপেন্ড করা হয়েছে। বিস্তারিত জানতে যোগাযোগ করুন।",
       cancelled: "এই অ্যাকাউন্টটি বাতিল করা হয়েছে।",

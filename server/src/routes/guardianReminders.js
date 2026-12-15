@@ -19,13 +19,13 @@ const { requirePermission } = require("../middleware/rbac");
 const { validate } = require("../middleware/validate");
 const { idempotent } = require("../middleware/idempotency");
 const { recordAudit } = require("../lib/auditLog");
+const { deleteToBin } = require("../lib/recycleBin");
 const { guardianReminderCreateSchema, guardianReminderUpdateSchema } = require("../lib/guardianReminderSchemas");
 const {
   createReminder,
   listReminders,
   getReminder,
   setReminderActive,
-  deleteReminder,
   dispatchReminder,
   dispatchDueReminders,
 } = require("../lib/guardianReminders");
@@ -118,7 +118,7 @@ router.delete("/:id", async (req, res) => {
   const existing = await getReminder(req.params.id);
   if (!existing) return res.status(404).json({ error: "রিমাইন্ডার পাওয়া যায়নি" });
 
-  await deleteReminder(req.params.id);
+  await deleteToBin("guardian_reminder", existing.id, req.user);
   await recordAudit({
     action: "guardian_reminder.deleted",
     actor: req.user,

@@ -20,6 +20,8 @@ const expenseCreateSchema = z.object({
   // 400 message instead.
   amount: z.coerce.number().int("পূর্ণ সংখ্যা লিখুন (টাকা, দশমিক ছাড়া)").positive("সঠিক পরিমাণ আবশ্যক"),
   note: z.string().trim().max(300).optional().default(""),
+  // Sent by an entry queued offline: the day the money was actually spent.
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 const ATTENDANCE_STATUSES = ["উপস্থিত", "অনুপস্থিত", "দেরিতে"];
@@ -66,6 +68,8 @@ const hifzParaSchema = z.object({
 
 const hifzSabaqSchema = z.object({
   sabaq: z.string().trim().max(1000).optional().default(""),
+  // Sent by an entry queued offline: the day the lesson was heard.
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 // docs/ATTENDANCE_DEVICE_PLAN.md Phase 2 — device-facing punch + admin
@@ -78,6 +82,8 @@ const devicePunchSchema = z.object({
   secretKey: z.string().trim().min(1, "সিক্রেট কী আবশ্যক").max(200),
   identifier: z.string().trim().min(1, "fingerprintId/cardUid আবশ্যক").max(200),
   identifierType: z.enum(["fingerprint", "card"]),
+  // Device record time, "YYYY-MM-DD HH:MM:SS" (sent by hardware-bridge/).
+  punchedAt: z.string().trim().max(25).optional(),
 });
 
 // docs/ATTENDANCE_DEVICE_CENTRALIZED_INGESTION_PLAN.md, Phase 1 — "ধরন"

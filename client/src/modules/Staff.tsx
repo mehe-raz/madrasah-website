@@ -77,6 +77,7 @@ export function Staff() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [queuedMessage, setQueuedMessage] = useState("");
 
   const [busyId, setBusyId] = useState<number | null>(null);
   const [filterStatus, setFilterStatus] = useState<"All" | "Active" | "Inactive">("Active");
@@ -159,13 +160,15 @@ export function Staff() {
       shiftId: form.shiftId,
     };
     try {
-      if (editingId != null) {
-        await api.updateStaff(editingId, payload);
-      } else {
-        await api.createStaff(payload);
-      }
+      setQueuedMessage("");
+      const original = editingId != null ? staff.find((r) => r.id === editingId) : undefined;
+      const result =
+        editingId != null
+          ? await api.updateStaffOrQueue(editingId, payload, (original ?? {}) as unknown as Record<string, unknown>)
+          : await api.createStaffOrQueue(payload);
       resetForm();
-      load();
+      if (result.queued) setQueuedMessage(c.queued);
+      else load();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : c.saveFailed);
     } finally {
@@ -176,8 +179,14 @@ export function Staff() {
   const toggleStatus = async (row: StaffRecord) => {
     setBusyId(row.id);
     try {
-      await api.updateStaff(row.id, { status: row.status === "Active" ? "Inactive" : "Active" });
-      load();
+      setQueuedMessage("");
+      const result = await api.updateStaffOrQueue(
+        row.id,
+        { status: row.status === "Active" ? "Inactive" : "Active" },
+        row as unknown as Record<string, unknown>
+      );
+      if (result.queued) setQueuedMessage(c.queued);
+      else load();
     } finally {
       setBusyId(null);
     }
@@ -306,6 +315,7 @@ export function Staff() {
         </div>
 
         {loading && <SkeletonCardList count={3} lines={2} />}
+        {queuedMessage && <div className="alert alert--amber">{queuedMessage}</div>}
         {!loading && error && <div className="alert alert--rose">{error}</div>}
         {!loading && !error && visibleStaff.length === 0 && <p className="page-subtitle">{c.noStaff}</p>}
 

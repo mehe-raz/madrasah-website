@@ -7,6 +7,14 @@ exists in it* — so you don't have to open every folder to find out.
 If something you need isn't described here, that itself is useful
 information (see "Known gaps" at the end) — say so instead of guessing.
 
+**Mobile app work (PWA install, offline/update, performance, security, Android
+APK):** tracked separately in `docs/MOBILE_APP_PLAN.md` (status board there) and
+`docs/MOBILE_SECURITY_REPORT.md`. Service worker + update notice live in
+`client/public/sw.js` and `client/src/lib/swUpdate.ts`.
+
+**Attendance machine / gate lock work (ZKTeco, schedules, leave passes, hand-over
+between agents):** tracked in `docs/GATE_ACCESS_PLAN.md` (status board there).
+
 ---
 
 ## 1. What this project is

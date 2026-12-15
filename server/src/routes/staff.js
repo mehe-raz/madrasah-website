@@ -17,6 +17,8 @@ const { requirePermission } = require("../middleware/rbac");
 const { recordAudit } = require("../lib/auditLog");
 const { staffCreateSchema, staffUpdateSchema } = require("../lib/staffSchemas");
 const { validate } = require("../middleware/validate");
+const { idempotent } = require("../middleware/idempotency");
+const { findEditConflicts, conflictMessage, splitBase } = require("../lib/editConflict");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
@@ -131,7 +133,7 @@ async function assertDeviceIdentifiersFree({ fingerprintId, cardUid, excludeId }
   }
 }
 
-router.post("/", validate(staffCreateSchema), async (req, res) => {
+router.post("/", validate(staffCreateSchema), idempotent(async (req, res) => {
   const { name, phone, designation, class: cls, joiningDate, note, userId, fingerprintId, cardUid, shiftId } = req.body;
 
   try {
@@ -158,14 +160,19 @@ router.post("/", validate(staffCreateSchema), async (req, res) => {
     details: { designation: row.designation },
   });
   res.status(201).json(publicStaff(row));
-});
+}));
 
-router.patch("/:id", validate(staffUpdateSchema), async (req, res) => {
+router.patch("/:id", validate(staffUpdateSchema), idempotent(async (req, res) => {
   const id = Number(req.params.id);
   const existing = await db.get("SELECT * FROM staff WHERE id = $1", [id]);
   if (!existing) return res.status(404).json({ error: "স্টাফ পাওয়া যায়নি" });
 
-  const { name, phone, designation, class: cls, joiningDate, note, userId, status, fingerprintId, cardUid, shiftId } = req.body;
+  // Offline edits carry `_base` (what the phone saw): see lib/editConflict.js.
+  const { base, rest: changes } = splitBase(req.body);
+  const conflicts = findEditConflicts(existing, changes, base);
+  if (conflicts.length) return res.status(409).json({ error: conflictMessage(conflicts), conflicts });
+
+  const { name, phone, designation, class: cls, joiningDate, note, userId, status, fingerprintId, cardUid, shiftId } = changes;
 
   if (userId !== undefined) {
     try {
@@ -225,9 +232,9 @@ router.patch("/:id", validate(staffUpdateSchema), async (req, res) => {
     entityType: "staff",
     entityId: id,
     label: `Updated staff: ${row.name}`,
-    details: { fields: Object.keys(req.body) },
+    details: { fields: Object.keys(changes) },
   });
   res.json(publicStaff(row));
-});
+}));
 
 module.exports = router;

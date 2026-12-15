@@ -130,7 +130,7 @@ export function Results() {
     setSavedMsg("");
     setError("");
     try {
-      const res = await api.saveResultSubjectBatch({
+      const { data: res } = await api.saveResultSubjectBatchOrQueue({
         class: selectedClass,
         examName: examType,
         year: year.trim(),
@@ -141,6 +141,10 @@ export function Results() {
       setSubjectName("");
       setSubjectFullMarks("100");
       setMarksById({});
+      if (!res) {
+        setSavedMsg(t.offline.queuedForSync);
+        return;
+      }
       setSavedMsg(
         res.skipped.length
           ? `${t.results.addSubjectBatchSaved} — ${t.results.addSubjectBatchSkipped.replace("{count}", String(res.skipped.length))}`

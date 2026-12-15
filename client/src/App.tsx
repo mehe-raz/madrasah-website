@@ -23,6 +23,7 @@ const Kiosk = lazy(() => import("./pages/kiosk/Kiosk").then((m) => ({ default: m
 const Attendance = lazy(() => import("./modules/Attendance").then((m) => ({ default: m.Attendance })));
 const AdmissionsReview = lazy(() => import("./modules/AdmissionsReview").then((m) => ({ default: m.AdmissionsReview })));
 const AttendanceDevices = lazy(() => import("./modules/AttendanceDevices").then((m) => ({ default: m.AttendanceDevices })));
+const GateRules = lazy(() => import("./modules/GateRules").then((m) => ({ default: m.GateRules })));
 const Cameras = lazy(() => import("./modules/Cameras").then((m) => ({ default: m.Cameras })));
 // docs/STAFF_ATTENDANCE_PLAN.md, Phase 5/6
 const Staff = lazy(() => import("./modules/Staff").then((m) => ({ default: m.Staff })));
@@ -30,6 +31,8 @@ const StaffAttendance = lazy(() => import("./modules/StaffAttendance").then((m) 
 const AttendanceDeviceGuide = lazy(() =>
   import("./modules/AttendanceDeviceGuide").then((m) => ({ default: m.AttendanceDeviceGuide }))
 );
+const Support = lazy(() => import("./modules/Support").then((m) => ({ default: m.Support })));
+const RecycleBin = lazy(() => import("./modules/RecycleBin").then((m) => ({ default: m.RecycleBin })));
 const AuditLogs = lazy(() => import("./modules/AuditLogs").then((m) => ({ default: m.AuditLogs })));
 const BulkSms = lazy(() => import("./modules/BulkSms").then((m) => ({ default: m.BulkSms })));
 const ClassPosts = lazy(() => import("./modules/ClassPosts").then((m) => ({ default: m.ClassPosts })));
@@ -200,6 +203,8 @@ export default function App() {
                     the attendance feature itself, not a separate paid tier. */}
                 <Route path="attendance-devices" element={<AttendanceDevices />} />
                 <Route path="cameras" element={<Cameras />} />
+                {/* docs/GATE_ACCESS_PLAN.md, ভাগ ১ — "gate" permission (Admin/Super Admin) */}
+                <Route path="gate" element={<GateRules />} />
                 {/* docs/ATTENDANCE_DEVICE_SELFSERVICE_PLAN.md, Phase 4A —
                     in-app setup guide, same "attendance" permission as the
                     device-management page above (nested under it, not a
@@ -259,6 +264,8 @@ export default function App() {
                     </PlanFeatureGate>
                   }
                 />
+                <Route path="recycle-bin" element={<RecycleBin />} />
+                <Route path="support" element={<Support />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Route>

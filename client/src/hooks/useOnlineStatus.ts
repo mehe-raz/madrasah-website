@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { countPendingOutboxEntries } from "../lib/offlineDb";
+import { countFailedOutboxEntries, countPendingOutboxEntries } from "../lib/offlineDb";
 
 export interface OnlineStatus {
   online: boolean;
   pendingCount: number;
+  failedCount: number;
 }
 
 /**
@@ -17,6 +18,8 @@ export interface OnlineStatus {
 export function useOnlineStatus(): OnlineStatus {
   const [online, setOnline] = useState(() => navigator.onLine);
   const [pendingCount, setPendingCount] = useState(0);
+
+  const [failedCount, setFailedCount] = useState(0);
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -32,9 +35,11 @@ export function useOnlineStatus(): OnlineStatus {
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
-      countPendingOutboxEntries()
-        .then((count) => {
-          if (!cancelled) setPendingCount(count);
+      Promise.all([countPendingOutboxEntries(), countFailedOutboxEntries()])
+        .then(([pending, failed]) => {
+          if (cancelled) return;
+          setPendingCount(pending);
+          setFailedCount(failed);
         })
         .catch(() => {
           /* IndexedDB unavailable (private browsing etc.) — not critical */
@@ -54,5 +59,5 @@ export function useOnlineStatus(): OnlineStatus {
     };
   }, []);
 
-  return { online, pendingCount };
+  return { online, pendingCount, failedCount };
 }

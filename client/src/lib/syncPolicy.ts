@@ -1,0 +1,204 @@
+import { todayInDhaka } from "./dhakaDate.ts";
+
+/**
+ * Pure rules for the offline outbox (no IndexedDB, no network), so they can be
+ * unit-tested in tests/offline/syncPolicy.test.ts.
+ */
+
+/**
+ *  synced — the server accepted it; remove from the outbox.
+ *  retry  — temporary server trouble; keep it "pending" and go on to the next.
+ *  stop   — nothing else would get through now (session ended, stale CSRF
+ *           token, rate limit); keep it "pending" and end this run.
+ *  failed — the server refused this data; a person has to look at it.
+ */
+export type SyncOutcome = "synced" | "retry" | "stop" | "failed";
+
+export function classifyResponse(status: number, errorMessage = ""): SyncOutcome {
+  if (status >= 200 && status < 300) return "synced";
+  if (status === 401 || status === 429) return "stop";
+  if (status === 403 && /csrf/i.test(errorMessage)) return "stop";
+  if (status === 408 || status >= 500) return "retry";
+  return "failed";
+}
+
+/**
+ * A manual retry needs a NEW request id after a definitive 4xx: the server
+ * stores that answer under the old id and would just replay it. Nothing was
+ * created, so a new id cannot duplicate anything. In every other case the old
+ * id is kept, because it is what prevents a second payment / admission.
+ */
+export function needsNewRequestId(lastStatus: number | undefined): boolean {
+  if (lastStatus == null) return false;
+  return lastStatus >= 400 && lastStatus < 500 && classifyResponse(lastStatus) === "failed";
+}
+
+/** Oldest first, so an older attendance sheet never overwrites a newer one. */
+export function sortOldestFirst<T extends { createdAt: string }>(entries: T[]): T[] {
+  return [...entries].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+interface AttendanceRecord {
+  studentId?: number;
+  staffId?: number;
+  entryTime?: string;
+  exitTime?: string;
+}
+
+interface AttendanceBody {
+  date?: string;
+  records?: AttendanceRecord[];
+}
+
+const UPSERT_PATHS = ["/attendance", "/staff-attendance"];
+export const MARKS_PATH = "/results/subject-batch";
+export const PARA_PATH = /^\/hifz\/(\d+)\/para$/;
+
+interface MarksBody {
+  class?: string;
+  examName?: string;
+  year?: string;
+  subjectName?: string;
+  entries?: { studentId: number }[];
+}
+
+/** Same class, exam, year and subject, and no student of the old one missing. */
+function marksSuperseded(a: MarksBody | null, b: MarksBody | null): boolean {
+  if (!a?.entries || !b?.entries) return false;
+  const key = (m: MarksBody) =>
+    [m.class, m.examName, m.year, m.subjectName].map((v) => (v ?? "").trim().toLowerCase()).join("|");
+  const saved = new Set(b.entries.map((e) => e.studentId));
+  return key(a) === key(b) && a.entries.every((e) => saved.has(e.studentId));
+}
+
+/** Students the server left out of an accepted marks batch. */
+export function skippedCount(response: unknown): number {
+  const skipped = (response as { skipped?: unknown } | null)?.skipped;
+  return Array.isArray(skipped) ? skipped.length : 0;
+}
+
+/**
+ * True when a newer, successfully saved attendance sheet makes an older queued
+ * one pointless (and harmful: sending it later would undo the newer marks).
+ * Only when the newer sheet covers every person and every time of the old one.
+ */
+export function isSuperseded(path: string, older: unknown, newer: unknown): boolean {
+  // A para count is one number: the newer one simply wins.
+  if (PARA_PATH.test(path)) return true;
+  if (path === MARKS_PATH) return marksSuperseded(older as MarksBody | null, newer as MarksBody | null);
+  if (!UPSERT_PATHS.includes(path)) return false;
+  const a = older as AttendanceBody | null;
+  const b = newer as AttendanceBody | null;
+  if (!a?.date || a.date !== b?.date || !a.records || !b?.records) return false;
+  const idOf = (r: AttendanceRecord) => r.studentId ?? r.staffId;
+  const saved = new Map(b.records.map((r) => [idOf(r), r]));
+  return a.records.every((r) => {
+    const n = saved.get(idOf(r));
+    return !!n && (!r.entryTime || !!n.entryTime) && (!r.exitTime || !!n.exitTime);
+  });
+}
+
+/**
+ * A fee collected offline belongs to the day it was collected, not the day it
+ * reaches the server. Derived from createdAt, so entries queued before this
+ * rule existed get the right day too.
+ */
+export function bodyToSend(path: string, body: unknown, createdAt: string): unknown {
+  if (path !== "/payments" || !body || typeof body !== "object") return body;
+  return { ...body, date: todayInDhaka(new Date(createdAt)) };
+}
+
+// ---------------------------------------------------------------------------
+// Offline edits of a student / staff record (offline step 4)
+// ---------------------------------------------------------------------------
+
+/** PATCH /students/:id and PATCH /staff/:id. */
+export const EDIT_PATH = /^\/(students|staff)\/(\d+)$/;
+
+/** Big values the server does not compare (see server/src/lib/editConflict.js). */
+const UNCHECKED_FIELDS = ["documents", "studentPhoto", "photo"];
+
+export function isEditRequest(path: string, method: string): boolean {
+  return method.toUpperCase() === "PATCH" && EDIT_PATH.test(path);
+}
+
+function norm(value: unknown): string {
+  if (value && typeof value === "object") return JSON.stringify(value);
+  return String(value ?? "").trim();
+}
+
+/**
+ * What an offline edit sends: only the fields the person really changed
+ * (`changes`), plus the value each had when the record was opened (`base`).
+ * The server uses `base` to notice that someone else changed the same field
+ * meanwhile. `shown` is what the form displayed for the untouched record,
+ * `original` the record as loaded (base values come from it).
+ */
+export function diffForEdit(
+  shown: Record<string, unknown>,
+  next: Record<string, unknown>,
+  original: Record<string, unknown>
+): { changes: Record<string, unknown>; base: Record<string, unknown> } {
+  const changes: Record<string, unknown> = {};
+  const base: Record<string, unknown> = {};
+  for (const key of Object.keys(next)) {
+    // Photos/documents only when the record was loaded in full; otherwise an
+    // empty form value would wipe what the server has.
+    if (UNCHECKED_FIELDS.includes(key) && original[key] === undefined) continue;
+    if (norm(shown[key]) === norm(next[key])) continue;
+    changes[key] = next[key];
+    base[key] = original[key] ?? "";
+  }
+  return { changes, base };
+}
+
+interface EditBody {
+  _base?: Record<string, unknown>;
+  [field: string]: unknown;
+}
+
+/**
+ * A second offline edit of the same record joins the first (still unsent) one:
+ * the newer values win, the OLDEST base is kept per field. Sent separately,
+ * the second would "conflict" with the first one's own change.
+ */
+export function mergeEditBodies(older: unknown, newer: unknown): unknown {
+  const a = (older ?? {}) as EditBody;
+  const b = (newer ?? {}) as EditBody;
+  const { _base: baseA, ...changesA } = a;
+  const { _base: baseB, ...changesB } = b;
+  return { ...changesA, ...changesB, _base: { ...(baseB ?? {}), ...(baseA ?? {}) } };
+}
+
+/** A queued edit the server refused because someone else changed the same field. */
+export function isEditConflict(entry: { path: string; method: string; lastStatus?: number; body: unknown }): boolean {
+  return (
+    isEditRequest(entry.path, entry.method) &&
+    entry.lastStatus === 409 &&
+    !!(entry.body as EditBody | null)?._base
+  );
+}
+
+/** "Keep mine": the same edit without the base check, so it overwrites. */
+export function withoutBase(body: unknown): unknown {
+  const { _base: _ignored, ...rest } = (body ?? {}) as EditBody;
+  void _ignored;
+  return rest;
+}
+
+// ---------------------------------------------------------------------------
+// How old the saved (offline) data is
+// ---------------------------------------------------------------------------
+
+/** Whole minutes/hours/days since `cachedAt`, for "downloaded X ago". */
+export function dataAge(cachedAt: string, now: number = Date.now()): { unit: "minute" | "hour" | "day"; count: number } {
+  const minutes = Math.max(0, Math.floor((now - new Date(cachedAt).getTime()) / 60_000));
+  if (minutes < 60) return { unit: "minute", count: minutes };
+  if (minutes < 60 * 24) return { unit: "hour", count: Math.floor(minutes / 60) };
+  return { unit: "day", count: Math.floor(minutes / (60 * 24)) };
+}
+
+/** The oldest of the saved copies shown, so the bar never looks fresher than it is. */
+export function oldestOf(times: string[]): string | null {
+  return times.length ? [...times].sort()[0] : null;
+}

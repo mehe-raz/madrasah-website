@@ -57,7 +57,7 @@ export function Layout() {
   }, [isMobile, sidebarOpen]);
 
   const handleLogout = async () => {
-    await logout();
+    if (!(await logout())) return;
     navigate("/");
   };
 

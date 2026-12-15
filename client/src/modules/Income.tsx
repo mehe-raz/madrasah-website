@@ -8,8 +8,9 @@ import { StudentPicker } from "../components/StudentPicker";
 import { Button } from "../components/ui/Button";
 import { useAppSettings } from "../context/AppSettingsContext";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { api } from "../lib/api";
+import { api, NetworkError } from "../lib/api";
 import { classTreeLeafLabel } from "../lib/classTree";
+import { todayInDhaka } from "../lib/dhakaDate";
 import { fmt } from "../lib/fmt";
 import { C } from "../theme/colors";
 import type { IncomeEntry, Payment, Student } from "../types";
@@ -45,7 +46,7 @@ export function Income() {
     amount: "",
     note: "",
     method: "Cash",
-    date: new Date().toISOString().slice(0, 10),
+    date: todayInDhaka(),
   });
 
   const [categories, setCategories] = useState<string[]>([]);
@@ -138,13 +139,22 @@ export function Income() {
     setSaving(true);
     setMsg("");
     try {
-      const entry = await api.createIncome({
+      const result = await api.createIncomeOrQueue({
         category: form.category,
         amount,
         note: form.note,
         method: form.method,
         date: form.date,
       });
+      const entry = result.data;
+      const emptyForm = { category: categories.find((x) => x !== "Student Fee") || "Donation", amount: "", note: "", method: "Cash", date: todayInDhaka() };
+      if (!entry) {
+        // Saved on this phone; a receipt exists only after the server has it.
+        setForm(emptyForm);
+        setTab("list");
+        setMsg(t.offline.queuedForSync);
+        return;
+      }
       setShowReceipt({
         id: entry.id,
         student: entry.note || entry.category,
@@ -156,7 +166,7 @@ export function Income() {
         method: entry.method,
         status: entry.status,
       });
-      setForm({ category: categories.find((x) => x !== "Student Fee") || "Donation", amount: "", note: "", method: "Cash", date: new Date().toISOString().slice(0, 10) });
+      setForm(emptyForm);
       setTab("list");
       setMsg("Income saved. Receipt is ready.");
       load();
@@ -203,7 +213,8 @@ export function Income() {
       setMsg("Student fee saved. Receipt is ready.");
       load();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Student fee save failed");
+      if (e instanceof NetworkError) setMsg(t.offline.studentFeeUseFees);
+      else setMsg(e instanceof Error ? e.message : "Student fee save failed");
     } finally {
       setSaving(false);
     }

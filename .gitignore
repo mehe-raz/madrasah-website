@@ -1,6 +1,10 @@
 node_modules/
 dist/
 server/data/
+
+# Local backups written by server/src/routes/backup.js — contain real student
+# data once the app is in use; never commit (docs/MOBILE_SECURITY_REPORT.md #৫).
+server/backups/
 *.db
 .env
 .DS_Store
@@ -14,3 +18,6 @@ hardware-bridge/raw-requests.log
 # camera-bridge (CCTV_INTEGRATION_PLAN.md Phase 5) — raw MQTT event dump,
 # useful locally for debugging Frigate's payload shape but not committed.
 camera-bridge/raw-events.log
+
+# punches waiting to be sent by hardware-bridge
+hardware-bridge/pending-punches.json*

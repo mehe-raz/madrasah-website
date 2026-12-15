@@ -1,0 +1,16 @@
+# সব ভার্সন এখানে। Android Studio আপগ্রেড করলে (বা sync ব্যর্থ হলে) শুধু এই ফাইল ও
+# gradle/wrapper/gradle-wrapper.properties বদলাতে হয়।
+#
+# agp 9.4.0 → সর্বোচ্চ API 37, Gradle ≥ 9.6.0, JDK 17 লাগে
+#   (https://developer.android.com/build/releases/agp-9-4-0-release-notes)
+# androidbrowserhelper → Trusted Web Activity-র Google-এর লাইব্রেরি (minSdk 24)
+#   sync-এ "not found" এলে 2.7.3 দিয়ে চেষ্টা করুন।
+[versions]
+agp = "9.4.0"
+androidbrowserhelper = "2.7.4"
+
+[libraries]
+androidbrowserhelper = { group = "com.google.androidbrowserhelper", name = "androidbrowserhelper", version.ref = "androidbrowserhelper" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

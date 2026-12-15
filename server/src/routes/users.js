@@ -5,6 +5,7 @@ const { createDeleteRequest } = require("../lib/deleteRequests");
 const { isUniqueViolation } = require("../pg");
 const { requirePermission } = require("../middleware/rbac");
 const { recordAudit } = require("../lib/auditLog");
+const { deleteToBin } = require("../lib/recycleBin");
 const { passwordPolicyError } = require("../lib/passwordPolicy");
 const { classesForTeacher } = require("../lib/teacherScope");
 const { getClassOptions } = require("../lib/classOptions");
@@ -216,8 +217,8 @@ router.delete("/:id", async (req, res) => {
   if (isApprovalRole(existing.role)) {
     return res.status(403).json({ error: "Admin or Super Admin changes need approval" });
   }
-  const result = await db.run("DELETE FROM users WHERE id = $1", [id]);
-  if (result.rowCount === 0) return res.status(404).json({ error: "User not found" });
+  const result = await deleteToBin("user", id, req.user);
+  if (!result.deleted) return res.status(404).json({ error: "User not found" });
   await recordAudit({
     action: "user.deleted",
     actor: req.user,

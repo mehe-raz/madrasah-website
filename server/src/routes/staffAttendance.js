@@ -17,20 +17,23 @@ const { idempotent } = require("../middleware/idempotency");
 // as routes/attendance.js, resolved via staff.shiftId instead of a class
 // lookup.
 const { resolveShiftForStaff, lateMinutesFor } = require("../lib/attendanceSchedule");
+const { bdDate } = require("../lib/bdTime");
+const { markAbsenteesSafely } = require("../lib/autoAbsent");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
 router.use(requirePermission("staffAttendance"));
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return bdDate();
 }
 
 router.get("/", async (req, res) => {
   const date = req.query.date || today();
+  if (date === today()) await markAbsenteesSafely();
 
   const rows = await db.all(
-    `SELECT st.id, st.name, st.designation, st.class, st."shiftId", COALESCE(sa.status, 'উপস্থিত') as att, sa."entryTime", sa."exitTime"
+    `SELECT st.id, st.name, st.designation, st.class, st."shiftId", COALESCE(sa.status, '') as att, sa."entryTime", sa."exitTime"
        FROM staff st
        LEFT JOIN staff_attendance sa ON sa."staffId" = st.id AND sa.date = $1
        WHERE st.status = 'Active'

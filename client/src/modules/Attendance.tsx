@@ -2,15 +2,26 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge } from "../components/Badge";
 import { Button, Card, Field, Input, Textarea } from "../components/ui";
 import { useAppSettings } from "../context/AppSettingsContext";
+import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 import { classTreeLabel, deptFilterOptions } from "../lib/classTree";
 import { deptLabel } from "../lib/labels";
 import { isoToTimeInput, timeInputToIso } from "../lib/attendanceTime";
+import { canAccess } from "../lib/permissions";
 import { C } from "../theme/colors";
-import type { Student } from "../types";
+import type { GateLeavePass, Student } from "../types";
+
+// "HH:MM" in Bangladesh time, for a pass's validUntil (ISO UTC).
+function bdClock(iso: string) {
+  return new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Asia/Dhaka", hour: "2-digit", minute: "2-digit" });
+}
 
 export function Attendance() {
   const { t, classTree } = useAppSettings();
+  const { user } = useAuth();
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ৩ — "ছুটি দিন": Admin/Super Admin and
+  // Teacher (server limits a Teacher to their own classes).
+  const canGiveLeave = !!user && canAccess(user.role, "gatePass");
   // docs/GENERAL_MODE_PLAN.md, Phase 4 — dept filter tabs, derived from this
   // tenant's own class/jamaat tree top-level departments (see
   // deptFilterOptions) instead of a hardcoded madrasah-only list, so a
@@ -26,7 +37,7 @@ export function Attendance() {
   const [queued, setQueued] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" }));
   // docs/SHIFT_SCHEDULE_PLAN.md, Phase 7 — manual entry/exit time inputs,
   // keyed by studentId. Kept separate from `att`'s entryTime/exitTime
   // (ISO strings from the server) because the <input type="time"> needs a
@@ -50,6 +61,83 @@ export function Attendance() {
   const [reminderSending, setReminderSending] = useState(false);
   const [reminderSent, setReminderSent] = useState(false);
   const [reminderError, setReminderError] = useState("");
+
+  // ভাগ ৩ — leave passes. Only today's page can give leave (a pass is a
+  // real-time permission), so the button hides on other dates.
+  const [passes, setPasses] = useState<GateLeavePass[]>([]);
+  const [passTarget, setPassTarget] = useState<Student | null>(null);
+  const [passMinutes, setPassMinutes] = useState("");
+  const [passReason, setPassReason] = useState("");
+  const [passBusy, setPassBusy] = useState(false);
+  const [passMsg, setPassMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const isToday = date === new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
+  const passByStudent = useMemo(() => new Map(passes.map((p) => [p.studentId, p])), [passes]);
+
+  const loadPasses = useCallback(() => {
+    if (!canGiveLeave) return;
+    api.gatePasses.list("active").then(setPasses).catch(() => undefined);
+  }, [canGiveLeave]);
+
+  useEffect(() => {
+    loadPasses();
+  }, [loadPasses]);
+
+  const submitPass = async () => {
+    if (!passTarget) return;
+    setPassBusy(true);
+    setPassMsg(null);
+    try {
+      const minutes = passMinutes.trim() ? Number(passMinutes) : undefined;
+      const pass = await api.gatePasses.create({ studentId: passTarget.id, minutes, reason: passReason.trim() });
+      setPassMsg({ kind: "ok", text: pass.smsSent === false ? t.attendance.leaveGivenSmsFailed : t.attendance.leaveGiven });
+      setPassTarget(null);
+      setPassMinutes("");
+      setPassReason("");
+      loadPasses();
+    } catch (err) {
+      setPassMsg({ kind: "error", text: err instanceof Error && err.message ? err.message : t.attendance.leaveFailed });
+    } finally {
+      setPassBusy(false);
+    }
+  };
+
+  const cancelPass = async (id: number) => {
+    if (!window.confirm(t.attendance.leaveCancelConfirm)) return;
+    setPassMsg(null);
+    try {
+      await api.gatePasses.cancel(id);
+      setPassMsg({ kind: "ok", text: t.attendance.leaveCancelled });
+    } catch (err) {
+      setPassMsg({ kind: "error", text: err instanceof Error && err.message ? err.message : t.attendance.leaveCancelFailed });
+    } finally {
+      loadPasses();
+    }
+  };
+
+  const renderLeaveCell = (s: Student) => {
+    const pass = passByStudent.get(s.id);
+    if (!pass) {
+      return (
+        <Button
+          variant="sky"
+          onClick={() => {
+            setPassMsg(null);
+            setPassTarget(s);
+          }}
+        >
+          {t.attendance.giveLeave}
+        </Button>
+      );
+    }
+    return (
+      <>
+        <Badge label={t.attendance.leaveUntil.replace("{time}", bdClock(pass.validUntil))} color={C.amber} />{" "}
+        <Button variant="rose" onClick={() => cancelPass(pass.id)}>
+          {t.attendance.cancelLeave}
+        </Button>
+      </>
+    );
+  };
 
   const load = useCallback(() => {
     api.getAttendance({ dept, date }).then((res) => {
@@ -88,11 +176,17 @@ export function Attendance() {
   };
 
   const handleSave = async () => {
+    const marked = att.filter((s) => s.att || entryInputs[s.id] || exitInputs[s.id]);
+    if (marked.length === 0) {
+      setError(t.attendance.markFirst);
+      return;
+    }
     setSaving(true);
     setError("");
     try {
       const result = await api.saveAttendance(
-        att.map((s) => ({
+        // Only rows someone actually marked (a status or a time) are saved.
+        marked.map((s) => ({
           studentId: s.id,
           status: s.att || "উপস্থিত",
           entryTime: timeInputToIso(date, entryInputs[s.id] || ""),
@@ -197,7 +291,7 @@ export function Attendance() {
       </div>
 
       <div style={{ display: "flex", gap: 10, marginBottom: 20, flexWrap: "wrap" }}>
-        {([["উপস্থিত", stats.present, C.emerald], ["অনুপস্থিত", stats.absent, C.rose], ["দেরিতে", stats.late, C.amber]] as const).map(([lbl, val, col]) => (
+        {([["উপস্থিত", stats.present, C.emerald], ["অনুপস্থিত", stats.absent, C.rose], ["দেরিতে", stats.late, C.amber], [t.attendance.notTaken, att.filter((s) => !s.att).length, C.muted]] as const).map(([lbl, val, col]) => (
           <div key={lbl} style={{ background: col + "18", border: `1px solid ${col}40`, borderRadius: 10, padding: "10px 18px", display: "flex", gap: 8, alignItems: "center" }}>
             <span style={{ fontSize: 20, fontWeight: 700, color: col }}>{val}</span>
             <span style={{ fontSize: 13, color: col }}>{lbl}</span>
@@ -255,11 +349,40 @@ export function Attendance() {
         </Card>
       )}
 
+      {passMsg && <div className={`alert ${passMsg.kind === "ok" ? "alert--emerald" : "alert--rose"}`}>{passMsg.text}</div>}
+
+      {canGiveLeave && passTarget && (
+        <Card className="guardian-reminder-attendance-banner">
+          <h3 className="section-title">{t.attendance.leaveFormTitle.replace("{name}", passTarget.name)}</h3>
+          <p className="field-block__label mb-10">{t.attendance.leaveFormHint}</p>
+          <div className="form-grid">
+            <Field label={t.attendance.leaveMinutesLabel}>
+              <Input
+                type="number"
+                min={1}
+                value={passMinutes}
+                placeholder={t.attendance.leaveMinutesPlaceholder}
+                onChange={(e) => setPassMinutes(e.target.value)}
+              />
+            </Field>
+            <Field label={t.attendance.leaveReasonLabel}>
+              <Input value={passReason} maxLength={200} onChange={(e) => setPassReason(e.target.value)} />
+            </Field>
+          </div>
+          <Button variant="teal" solid onClick={submitPass} disabled={passBusy}>
+            {passBusy ? t.attendance.leaveSaving : t.attendance.leaveConfirm}
+          </Button>{" "}
+          <Button variant="outline" onClick={() => setPassTarget(null)} disabled={passBusy}>
+            {t.attendance.leaveClose}
+          </Button>
+        </Card>
+      )}
+
       <div className="table-wrap" style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, overflow: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 560 }}>
           <thead>
             <tr style={{ background: C.slateL }}>
-              {["#", t.attendance.select, t.attendance.roll, t.attendance.name, t.attendance.class, t.attendance.dept, t.attendance.status, t.attendance.entryTimeLabel, t.attendance.exitTimeLabel].map((h) => (
+              {["#", t.attendance.select, t.attendance.roll, t.attendance.name, t.attendance.class, t.attendance.dept, t.attendance.status, t.attendance.entryTimeLabel, t.attendance.exitTimeLabel, ...(canGiveLeave && isToday ? [t.attendance.leavePass] : [])].map((h) => (
                 <th key={h} style={{ padding: "10px 14px", textAlign: "left", color: C.muted, fontWeight: 600, fontSize: 12, borderBottom: `1px solid ${C.border}` }}>{h}</th>
               ))}
             </tr>
@@ -314,6 +437,11 @@ export function Attendance() {
                     style={{ border: `1px solid ${C.border}`, borderRadius: 7, padding: "5px 8px", fontSize: 13, color: C.text, background: C.card }}
                   />
                 </td>
+                {canGiveLeave && isToday && (
+                  <td style={{ padding: "10px 14px" }}>
+                    {renderLeaveCell(s)}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

@@ -24,6 +24,7 @@
 const db = require("../db");
 const { recordAudit } = require("./auditLog");
 const { sendGuardianSms } = require("./guardianSms");
+const { bdDate, bdTime, bdDayRange, punchTimeFromDevice } = require("./bdTime");
 // docs/SHIFT_SCHEDULE_PLAN.md, Phase 4 — turns the day's first punch into
 // an automatic 'উপস্থিত'/'দেরিতে' status instead of the old hardcoded
 // 'উপস্থিত'. No shift resolved (class/staff not assigned one) => same
@@ -65,9 +66,10 @@ function toStaffPayload(staff) {
 // both, and a fingerprintId/cardUid is only ever enrolled against one side
 // (routes/staff.js's assertDeviceIdentifiersFree checks against `students`
 // too, and vice versa, so the two can never collide in practice).
-async function recordDevicePunch({ device, identifier, identifierType }) {
-  // Column choice driven by identifierType, not by guessing which of the
-  // two a given string looks like — see students.fingerprintId/cardUid.
+// punchedAt is the device's own record time. Punches can arrive late (after an
+// internet outage) or twice (the device resends), so entry/exit are always
+// recomputed from all of that day's logs.
+async function recordDevicePunch({ device, identifier, identifierType, punchedAt }) {
   const column = identifierType === "card" ? '"cardUid"' : '"fingerprintId"';
   const student = await db.get(
     `SELECT id, name, class, section, roll, "studentPhoto", phone, status
@@ -76,7 +78,7 @@ async function recordDevicePunch({ device, identifier, identifierType }) {
   );
 
   if (student && student.status === "Active") {
-    return recordStudentPunch({ device, student, identifier, identifierType });
+    return recordStudentPunch({ device, student, identifier, identifierType, punchAt: punchTimeFromDevice(punchedAt) });
   }
 
   const staff = await db.get(
@@ -85,9 +87,10 @@ async function recordDevicePunch({ device, identifier, identifierType }) {
   );
 
   if (staff && staff.status === "Active") {
-    return recordStaffPunch({ device, staff, identifier, identifierType });
+    return recordStaffPunch({ device, staff, identifier, identifierType, punchAt: punchTimeFromDevice(punchedAt) });
   }
 
+  // Unknown finger/card: server time, which the "scan to enroll" screen relies on.
   const punchAt = new Date().toISOString();
   await db.run(
     `INSERT INTO attendance_logs ("studentId", "staffId", "deviceId", "punchAt", direction, method, matched, identifier)
@@ -97,127 +100,106 @@ async function recordDevicePunch({ device, identifier, identifierType }) {
   return { matched: false, punchAt };
 }
 
-async function recordStudentPunch({ device, student, identifier, identifierType }) {
-  const punchAt = new Date().toISOString();
-  const today = punchAt.slice(0, 10);
-
-  // "punchAt" is stored as ISO-8601 text, which sorts and prefix-matches
-  // correctly as a string — a LIKE 'today%' is enough to count today's
-  // punches without a separate date column.
-  const priorToday = await db.get(
-    `SELECT COUNT(*)::int AS count FROM attendance_logs
-     WHERE "studentId" = $1 AND "punchAt" LIKE $2`,
-    [student.id, `${today}%`]
+// Logs one punch and updates that day's attendance row. `table` and `column`
+// are fixed strings from the two callers below, never user input.
+async function savePunch({ table, column, personId, resolveShift, device, identifier, identifierType, punchAt }) {
+  const duplicate = await db.get(
+    `SELECT id FROM attendance_logs WHERE "${column}" = $1 AND "deviceId" = $2 AND "punchAt" = $3`,
+    [personId, device.id, punchAt]
   );
-  const isFirstPunchToday = priorToday.count === 0;
+  if (duplicate) return { duplicate: true, firstToday: false };
 
-  // direction stays null: entry/exit is derived from first/last punch
-  // ordering rather than recorded here, since most fingerprint/card
-  // devices don't distinguish in/out at the hardware level.
   await db.run(
-    `INSERT INTO attendance_logs ("studentId", "deviceId", "punchAt", direction, method, identifier)
+    `INSERT INTO attendance_logs ("${column}", "deviceId", "punchAt", direction, method, identifier)
      VALUES ($1, $2, $3, NULL, $4, $5)`,
-    [student.id, device.id, punchAt, identifierType, identifier]
+    [personId, device.id, punchAt, identifierType, identifier]
   );
 
-  if (isFirstPunchToday) {
-    // Phase 4 — first punch of the day sets status (from the shift
-    // comparison) and entryTime together; reuses the exact unique index
-    // routes/attendance.js's manual save already conflicts on, so a device
-    // punch and a teacher's manual mark can never disagree about which row
-    // they're both writing.
-    const shift = await resolveShiftForClass(student.class);
-    const status = computeEntryStatus(punchAt, shift);
+  const date = bdDate(punchAt);
+  const { start, end } = bdDayRange(date);
+  const day = await db.get(
+    `SELECT COUNT(*)::int AS count, MIN("punchAt") AS first, MAX("punchAt") AS last
+     FROM attendance_logs WHERE "${column}" = $1 AND "punchAt" >= $2 AND "punchAt" < $3`,
+    [personId, start, end]
+  );
+  const exitTime = day.count > 1 ? day.last : null;
+
+  if (day.first === punchAt) {
+    const status = computeEntryStatus(punchAt, await resolveShift());
     await db.run(
-      `INSERT INTO attendance ("studentId", date, status, "entryTime")
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT ("studentId", date) DO UPDATE SET status = EXCLUDED.status, "entryTime" = EXCLUDED."entryTime"`,
-      [student.id, today, status, punchAt]
+      `INSERT INTO ${table} ("${column}", date, status, "entryTime", "exitTime")
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT ("${column}", date) DO UPDATE SET status = EXCLUDED.status,
+         "entryTime" = EXCLUDED."entryTime", "exitTime" = COALESCE(EXCLUDED."exitTime", ${table}."exitTime")`,
+      [personId, date, status, punchAt, exitTime]
     );
   } else {
-    // Later punches the same day only move exitTime — status/entryTime set
-    // by the first punch above stay as-is (§৩ "exit-টাইম status বদলাবে
-    // না").
-    await db.run(
-      `UPDATE attendance SET "exitTime" = $3 WHERE "studentId" = $1 AND date = $2`,
-      [student.id, today, punchAt]
-    );
+    await db.run(`UPDATE ${table} SET "exitTime" = $3 WHERE "${column}" = $1 AND date = $2`, [personId, date, exitTime]);
   }
 
-  await recordAudit({
-    action: "attendance.devicePunch",
-    entityType: "attendance_logs",
-    entityId: student.id,
-    label: `${student.name} (রোল ${student.roll}) — ডিভাইস পাঞ্চ (${device.name || device.deviceId})`,
-    details: { deviceId: device.deviceId, method: identifierType, punchAt, firstToday: isFirstPunchToday },
+  return { duplicate: false, firstToday: day.count === 1 };
+}
+
+// A "your child has arrived" SMS hours after the fact would only confuse.
+const SMS_MAX_DELAY_MS = 2 * 60 * 60 * 1000;
+
+async function recordStudentPunch({ device, student, identifier, identifierType, punchAt }) {
+  const { duplicate, firstToday } = await savePunch({
+    table: "attendance",
+    column: "studentId",
+    personId: student.id,
+    resolveShift: () => resolveShiftForClass(student.class),
+    device,
+    identifier,
+    identifierType,
+    punchAt,
   });
 
-  // Guardian SMS only on the day's first punch (entry) — notifying on
-  // every punch would burn SMS wallet balance on a student who scans more
-  // than once. sendGuardianSms never throws (no phone on file, plan
-  // doesn't include SMS, empty wallet — all skip silently).
-  if (isFirstPunchToday && student.phone) {
+  if (!duplicate) {
+    await recordAudit({
+      action: "attendance.devicePunch",
+      entityType: "attendance_logs",
+      entityId: student.id,
+      label: `${student.name} (রোল ${student.roll}) — ডিভাইস পাঞ্চ (${device.name || device.deviceId})`,
+      details: { deviceId: device.deviceId, method: identifierType, punchAt, firstToday },
+    });
+  }
+
+  if (firstToday && student.phone && Date.now() - Date.parse(punchAt) <= SMS_MAX_DELAY_MS) {
     await sendGuardianSms({
       to: student.phone,
-      message: `${student.name} (রোল ${student.roll}) আজ ${punchAt.slice(11, 16)}-এ মাদরাসায় প্রবেশ করেছে।`,
-      reference: `attendance-punch:${student.id}:${today}`,
+      message: `${student.name} (রোল ${student.roll}) আজ ${bdTime(punchAt)}-এ মাদরাসায় প্রবেশ করেছে।`,
+      reference: `attendance-punch:${student.id}:${bdDate(punchAt)}`,
       notificationType: "attendancePunch",
     });
   }
 
-  return { matched: true, type: "student", student, punchAt, firstToday: isFirstPunchToday };
+  return { matched: true, type: "student", student, punchAt, firstToday };
 }
 
-// docs/STAFF_ATTENDANCE_PLAN.md, Phase 7 — same shape as
-// recordStudentPunch above (attendance_logs row + daily-status upsert +
-// audit), keyed by staffId instead of studentId and writing to
-// staff_attendance instead of attendance. No guardian SMS — staff have no
-// guardian to notify.
-async function recordStaffPunch({ device, staff, identifier, identifierType }) {
-  const punchAt = new Date().toISOString();
-  const today = punchAt.slice(0, 10);
-
-  const priorToday = await db.get(
-    `SELECT COUNT(*)::int AS count FROM attendance_logs
-     WHERE "staffId" = $1 AND "punchAt" LIKE $2`,
-    [staff.id, `${today}%`]
-  );
-  const isFirstPunchToday = priorToday.count === 0;
-
-  await db.run(
-    `INSERT INTO attendance_logs ("staffId", "deviceId", "punchAt", direction, method, identifier)
-     VALUES ($1, $2, $3, NULL, $4, $5)`,
-    [staff.id, device.id, punchAt, identifierType, identifier]
-  );
-
-  if (isFirstPunchToday) {
-    // Phase 4 — same first-punch status+entryTime logic as
-    // recordStudentPunch above, resolved from staff.shiftId directly
-    // instead of a class lookup.
-    const shift = await resolveShiftForStaff(staff);
-    const status = computeEntryStatus(punchAt, shift);
-    await db.run(
-      `INSERT INTO staff_attendance ("staffId", date, status, "entryTime")
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT ("staffId", date) DO UPDATE SET status = EXCLUDED.status, "entryTime" = EXCLUDED."entryTime"`,
-      [staff.id, today, status, punchAt]
-    );
-  } else {
-    await db.run(
-      `UPDATE staff_attendance SET "exitTime" = $3 WHERE "staffId" = $1 AND date = $2`,
-      [staff.id, today, punchAt]
-    );
-  }
-
-  await recordAudit({
-    action: "staffAttendance.devicePunch",
-    entityType: "attendance_logs",
-    entityId: staff.id,
-    label: `${staff.name} (${staff.designation}) — ডিভাইস পাঞ্চ (${device.name || device.deviceId})`,
-    details: { deviceId: device.deviceId, method: identifierType, punchAt, firstToday: isFirstPunchToday },
+async function recordStaffPunch({ device, staff, identifier, identifierType, punchAt }) {
+  const { duplicate, firstToday } = await savePunch({
+    table: "staff_attendance",
+    column: "staffId",
+    personId: staff.id,
+    resolveShift: () => resolveShiftForStaff(staff),
+    device,
+    identifier,
+    identifierType,
+    punchAt,
   });
 
-  return { matched: true, type: "staff", staff, punchAt, firstToday: isFirstPunchToday };
+  if (!duplicate) {
+    await recordAudit({
+      action: "staffAttendance.devicePunch",
+      entityType: "attendance_logs",
+      entityId: staff.id,
+      label: `${staff.name} (${staff.designation}) — ডিভাইস পাঞ্চ (${device.name || device.deviceId})`,
+      details: { deviceId: device.deviceId, method: identifierType, punchAt, firstToday },
+    });
+  }
+
+  return { matched: true, type: "staff", staff, punchAt, firstToday };
 }
 
 module.exports = { recordDevicePunch, toStudentPayload, toStaffPayload };

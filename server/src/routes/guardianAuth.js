@@ -43,7 +43,8 @@ const { requirePlanFeature } = require("../middleware/planGate");
 const bkashGateway = require("../lib/bkashGateway");
 const { getConnectedGateway } = require("../lib/paymentGatewayCredentials");
 const { nextReceipt } = require("../lib/receiptCounter");
-const { computePaymentOutcome } = require("../lib/paymentLogic");
+const { computePaymentOutcome, isOverpayment } = require("../lib/paymentLogic");
+const { bdDate } = require("../lib/bdTime");
 const { sendGuardianSms } = require("../lib/guardianSms");
 const { createNotification } = require("../lib/notifications");
 
@@ -626,13 +627,25 @@ router.post("/bkash/execute", async (req, res) => {
       return res.status(402).json({ ok: false, error: executed.error });
     }
 
-    const student = await db.get("SELECT id, name, roll, due, phone FROM students WHERE id = $1", [intent.studentId]);
-    const currentDue = Number(student?.due || 0);
-    const { isConflict, newDue, status } = computePaymentOutcome(currentDue, Number(intent.amount));
-    const date = new Date().toISOString().slice(0, 10);
+    // Bangladesh date, not UTC (see routes/payments.js).
+    const date = bdDate();
 
-    const { insertId, receipt } = await db.withTransaction(async (tx) => {
-      const receipt = await nextReceipt(tx, { table: "payments", key: "payment_receipt", prefix: `RCP-${new Date().getFullYear()}-`, pad: 3 });
+    // The money has ALREADY been taken by bKash at this point, so unlike the
+    // admin payment screen this can't be refused: anything that doesn't fit
+    // the student's due cleanly (due already 0, OR more than the due) is
+    // booked as a Flagged payment for an Admin to review instead of silently
+    // clamping the excess away. The student row is locked inside the
+    // transaction so the due we compare against is the real current one.
+    const { insertId, receipt, isConflict, currentDue, newDue, student } = await db.withTransaction(async (tx) => {
+      const student = await tx.get("SELECT id, name, roll, due, phone FROM students WHERE id = $1 FOR UPDATE", [intent.studentId]);
+      const currentDue = Number(student?.due || 0);
+      const outcome = computePaymentOutcome(currentDue, Number(intent.amount));
+      const overpay = !outcome.isConflict && isOverpayment(currentDue, Number(intent.amount));
+      const isConflict = outcome.isConflict || overpay;
+      const newDue = isConflict ? currentDue : outcome.newDue;
+      const status = isConflict ? "Flagged" : outcome.status;
+
+      const receipt = await nextReceipt(tx, { table: "payments", key: "payment_receipt", prefix: `RCP-${date.slice(0, 4)}-`, pad: 3 });
       const result = await tx.run(
         `INSERT INTO payments ("studentId", student, roll, amount, date, receipt, method, status, "flagReason")
          VALUES ($1, $2, $3, $4, $5, $6, 'bKash', $7, $8) RETURNING id`,
@@ -644,7 +657,11 @@ router.post("/bkash/execute", async (req, res) => {
           date,
           receipt,
           status,
-          isConflict ? `এই শিক্ষার্থীর বকেয়া ইতিমধ্যে ০, কিন্তু গার্ডিয়ান পোর্টাল থেকে বিকাশে ৳${intent.amount} পেমেন্ট এসেছে।` : null,
+          outcome.isConflict
+            ? `এই শিক্ষার্থীর বকেয়া ইতিমধ্যে ০, কিন্তু গার্ডিয়ান পোর্টাল থেকে বিকাশে ৳${intent.amount} পেমেন্ট এসেছে।`
+            : overpay
+              ? `গার্ডিয়ান পোর্টাল থেকে বিকাশে ৳${intent.amount} এসেছে, কিন্তু বকেয়া মাত্র ৳${currentDue} — বাড়তি টাকা পর্যালোচনা প্রয়োজন।`
+              : null,
         ]
       );
       if (!isConflict) {
@@ -653,13 +670,13 @@ router.post("/bkash/execute", async (req, res) => {
            VALUES ('Student Fee', $1, $2, $3, 'bKash', $4, $5, 'Completed')`,
           [intent.amount, date, `Fee from ${student?.name || ""} (Guardian Portal — bKash)`, receipt, intent.studentId]
         );
-        await tx.run("UPDATE students SET due = $1 WHERE id = $2", [newDue, intent.studentId]);
+        await tx.run("UPDATE students SET due = GREATEST(0, due - $1) WHERE id = $2", [intent.amount, intent.studentId]);
       }
       await tx.run(
         `UPDATE bkash_payment_intents SET status = 'completed', "bkashTrxId" = $1, "completedAt" = $2 WHERE id = $3`,
         [executed.trxID, new Date().toISOString(), intent.id]
       );
-      return { insertId: result.insertId, receipt };
+      return { insertId: result.insertId, receipt, isConflict, currentDue, newDue, student };
     });
 
     await recordAudit({
@@ -668,7 +685,7 @@ router.post("/bkash/execute", async (req, res) => {
       entityType: "payment",
       entityId: insertId,
       label: isConflict
-        ? `Flagged bKash payment ৳${intent.amount} from guardian portal — due already 0`
+        ? `Flagged bKash payment ৳${intent.amount} from guardian portal — due already 0 or less than the amount (due ৳${currentDue})`
         : `bKash payment ৳${intent.amount} from ${student?.name || ""} via Guardian Portal`,
       details: { studentId: intent.studentId, amount: intent.amount, receipt, trxID: executed.trxID },
     });
@@ -677,7 +694,7 @@ router.post("/bkash/execute", async (req, res) => {
       await createNotification({
         type: "payment-flagged",
         title: "একটি পেমেন্ট পর্যালোচনা প্রয়োজন",
-        body: `${student?.name || ""} — ৳${intent.amount} (বিকাশ, গার্ডিয়ান পোর্টাল), বকেয়া ইতিমধ্যে শূন্য ছিল`,
+        body: `${student?.name || ""} — ৳${intent.amount} (বিকাশ, গার্ডিয়ান পোর্টাল), বকেয়া শূন্য ছিল বা পেমেন্টের চেয়ে কম (বকেয়া ৳${currentDue})`,
         entityType: "payment",
         entityId: insertId,
       });

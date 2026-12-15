@@ -50,6 +50,10 @@ const db = require("../db");
 const tenantContext = require("../tenantContext");
 const registryDb = require("../registryDb");
 const { recordDevicePunch } = require("../lib/devicePunch");
+// docs/GATE_ACCESS_PLAN.md, ভাগ ৪ — remote commands for the gate machine.
+const { claimForDevice, ackCommand } = require("../lib/deviceCommands");
+const { parseDeviceCmdResults } = require("../lib/zktecoCommands");
+const { touchDeviceSeen } = require("../lib/deviceStatus");
 
 const router = express.Router();
 
@@ -65,7 +69,8 @@ router.use(express.text({ type: "*/*", limit: "2mb" }));
 const deviceIngestLimiter = rateLimit({
   windowMs: 1 * 60 * 1000,
   max: 120,
-  handler: (req, res) => res.type("text/plain").send("OK"),
+  // Not "OK": the device would then treat unsaved punches as delivered.
+  handler: (req, res) => res.status(429).type("text/plain").send("BUSY"),
 });
 router.use(deviceIngestLimiter);
 
@@ -197,20 +202,25 @@ router.post("/cdata", async (req, res) => {
     const auth = await authenticateIngestRequest(req);
 
     if (auth) {
+      let failed = 0;
       await withDeviceTenant(auth, async () => {
         const device = await lookupTenantDevice(auth.entry.device_id);
         if (!device) return; // deactivated tenant-side after registry sync — skip silently
+        await touchDeviceSeen(device.deviceId);
         for (const line of lines) {
           const fields = line.split("\t");
           const pin = fields[0]?.trim();
           if (!pin) continue;
           try {
-            await recordDevicePunch({ device, identifier: pin, identifierType: "fingerprint" });
+            await recordDevicePunch({ device, identifier: pin, identifierType: "fingerprint", punchedAt: fields[1] });
           } catch (err) {
+            failed++;
             console.error(`[device-ingest] failed to record punch for pin="${pin}":`, err.message);
           }
         }
       });
+      // An error reply makes the device resend; duplicates are ignored.
+      if (failed) return res.status(500).type("text/plain").send("ERROR");
     } else {
       console.warn(
         `[device-ingest] rejected ATTLOG push: unknown/unauthenticated device (SN=${req.query.SN || req.query.sn || "?"})`
@@ -230,11 +240,51 @@ router.post("/cdata", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// GET /iclock/getrequest — device polls for pending remote commands. This
-// endpoint never queues any, so always "no command" — copied verbatim from
-// hardware-bridge/index.js's version.
+// GET /iclock/getrequest — device polls for pending remote commands
+// (docs/GATE_ACCESS_PLAN.md, ভাগ ৪). Authenticated like the ATTLOG push; any
+// failure still answers plain "OK" ("no command"), never an error the device
+// could loop on. Pending commands from device_commands are translated by
+// lib/zktecoCommands.js into "C:<id>:<command>" lines. UNVERIFIED against a
+// real machine — see zktecoCommands.js.
 // ---------------------------------------------------------------------------
-router.get("/getrequest", (req, res) => {
+router.get("/getrequest", async (req, res) => {
+  try {
+    const auth = await authenticateIngestRequest(req);
+    if (auth) {
+      const lines = await withDeviceTenant(auth, async () => {
+        const device = await lookupTenantDevice(auth.entry.device_id);
+        if (!device) return [];
+        await touchDeviceSeen(device.deviceId); // ভাগ ৫ — "শেষ যোগাযোগ"
+        return claimForDevice(device.id);
+      });
+      if (lines.length) return res.type("text/plain").send(lines.join("\n"));
+    }
+  } catch (err) {
+    console.error("[device-ingest] getrequest failed:", err.message);
+  }
+  res.type("text/plain").send("OK");
+});
+
+// ---------------------------------------------------------------------------
+// POST /iclock/devicecmd — the device's result for each command it ran:
+// lines like "ID=12&Return=0&CMD=DATA". Return >= 0 marks the command done,
+// anything else failed (the gate screen warns about failed commands).
+// ---------------------------------------------------------------------------
+router.post("/devicecmd", async (req, res) => {
+  try {
+    const results = parseDeviceCmdResults(typeof req.body === "string" ? req.body : "");
+    const auth = results.length ? await authenticateIngestRequest(req) : null;
+    if (auth) {
+      await withDeviceTenant(auth, async () => {
+        const device = await lookupTenantDevice(auth.entry.device_id);
+        if (!device) return;
+        await touchDeviceSeen(device.deviceId);
+        for (const r of results) await ackCommand({ deviceId: device.id, id: r.id, returnCode: r.returnCode });
+      });
+    }
+  } catch (err) {
+    console.error("[device-ingest] devicecmd failed:", err.message);
+  }
   res.type("text/plain").send("OK");
 });
 

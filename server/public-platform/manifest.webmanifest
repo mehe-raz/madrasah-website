@@ -1,0 +1,31 @@
+{
+  "id": "/platform/",
+  "name": "Madrasah ERP প্ল্যাটফর্ম",
+  "short_name": "প্ল্যাটফর্ম",
+  "description": "Madrasah ERP সুপার-অ্যাডমিন প্যানেল",
+  "start_url": "/platform/",
+  "scope": "/platform/",
+  "display": "standalone",
+  "background_color": "#f0f9ff",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    {
+      "src": "/platform/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/platform/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/platform/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

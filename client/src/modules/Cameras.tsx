@@ -707,7 +707,6 @@ export function Cameras() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loadBridges/loadCameras each set loading=true synchronously then resolve async; spinners are already shown via initial state (useState(true)), so no cascading-render concern
     loadBridges();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- same rationale as above
     loadCameras();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

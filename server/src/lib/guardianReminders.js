@@ -12,9 +12,10 @@
 
 const db = require("./../db");
 const { notifyGuardians } = require("./guardianPush");
+const { bdDate } = require("./bdTime");
 
 function todayStr() {
-  return new Date().toISOString().slice(0, 10);
+  return bdDate();
 }
 
 // docs/CONDITIONAL_REMINDERS_PLAN.md Phase 3 — server timezone audit: this
@@ -153,7 +154,7 @@ async function resolveTargetGuardianIds(reminder) {
        FROM guardian_students gs
        JOIN students s ON s.id = gs."studentId"
        WHERE gs.status = 'active' AND s.class = $2
-         AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a."studentId" = s.id AND a.date = $1)`,
+         AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a."studentId" = s.id AND a.date = $1 AND a.status <> 'অনুপস্থিত')`,
       [today, reminder.targetClass]
     );
     return rows.map((r) => r.guardianId);

@@ -70,13 +70,33 @@ function verifyRequestToken(req) {
   return payload;
 }
 
-function requireAuth(req, res, next) {
+// A token stays valid for 7 days, so its claims can be stale. Every staff
+// request re-reads the user row: a deleted user is rejected immediately and a
+// role change applies on the very next request. Guardians live in their own
+// table and use /api/guardian-auth, never the staff chain.
+async function requireAuth(req, res, next) {
+  let payload;
   try {
-    req.user = verifyRequestToken(req);
-    next();
+    payload = verifyRequestToken(req);
   } catch (err) {
     return res.status(err.status || 401).json({ error: err.status ? err.message : "Session expired" });
   }
+  if (payload.role === "Guardian") {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  let user;
+  try {
+    // Required here (not at the top) so signToken() users don't need a database.
+    const db = require("../db");
+    user = await db.get("SELECT id, name, email, role FROM users WHERE id = $1", [payload.id]);
+  } catch (err) {
+    // 503, not 401: a database hiccup must not log everyone out.
+    console.error("requireAuth user lookup failed:", err.message);
+    return res.status(503).json({ error: "Service temporarily unavailable" });
+  }
+  if (!user) return res.status(401).json({ error: "Session expired" });
+  req.user = { ...payload, name: user.name, email: user.email, role: user.role };
+  next();
 }
 
 module.exports = { signToken, requireAuth, verifyRequestToken, JWT_SECRET, validateAuthConfig };

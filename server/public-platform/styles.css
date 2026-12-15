@@ -580,3 +580,59 @@ tr:last-child td { border-bottom: none; }
   align-items: center;
   justify-content: center;
 }
+
+
+/* ব্যাকআপ স্বাস্থ্য (company backup health) */
+.bk-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.bk-pill {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.bk-green { background: var(--success-bg); color: var(--success); }
+.bk-yellow { background: var(--warn-bg); color: var(--warn); }
+.bk-red { background: var(--danger-bg); color: var(--danger); }
+.bk-none { background: var(--muted-bg); color: var(--muted); }
+.bk-ok { color: var(--success); font-weight: 700; }
+.bk-bad { color: var(--danger); font-weight: 700; }
+
+/* ডাটা ফেরান dialog: checkboxes/radios must not inherit the full-width text-input style */
+.rs-table, .rs-file { width: auto; flex: none; margin: 0; padding: 0; }
+.modal td label { margin: 0; }
+
+/* প্রতিষ্ঠানের বার্তা (support inbox) — app.js renderSupportModal */
+.sp-badge {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--rose-d);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.sp-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+.sp-list { max-height: 420px; overflow-y: auto; }
+.sp-row { cursor: pointer; }
+.sp-row:hover { background: var(--row-alt); }
+.sp-unread td { font-weight: 700; }
+.sp-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
+.sp-head > .muted { flex-basis: 100%; }
+.sp-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow-y: auto;
+  margin: 10px 0;
+  padding: 4px;
+}
+.sp-msg { max-width: 82%; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--border); }
+.sp-msg--institution { align-self: flex-start; background: var(--row-alt); }
+.sp-msg--platform { align-self: flex-end; background: var(--sky-l); }
+.sp-msg__meta { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+.sp-msg__body { white-space: pre-wrap; word-break: break-word; }

@@ -7,8 +7,11 @@ import { classTreeLabel } from "../lib/classTree";
 import { GuardianMessengerBubble } from "./GuardianMessengerBubble";
 import { GuardianPushSetup } from "./GuardianPushSetup";
 import { HudSpinner } from "./HudSpinner";
+import { InstallApp } from "./InstallApp";
+import { OfflineStatusBar } from "./OfflineStatusBar";
 import { Icons, type IconKey } from "../lib/icons";
 import type { ClassTreeNode, GuardianDashboardChild } from "../types";
+import { cloudinaryResize } from "../lib/cloudinaryImage";
 
 export interface GuardianShellContext {
   children: GuardianDashboardChild[];
@@ -99,7 +102,7 @@ export function GuardianShell() {
   useEffect(load, []);
 
   const handleLogout = async () => {
-    await logout();
+    if (!(await logout())) return;
     navigate("/guardian/login");
   };
 
@@ -120,7 +123,7 @@ export function GuardianShell() {
         <div className="guardian-header__row">
           <div className="guardian-header__brand">
             {logo ? (
-              <img src={logo} alt="" className="guardian-header__logo" />
+              <img src={cloudinaryResize(logo, "f_auto,q_auto,w_80")} alt="" className="guardian-header__logo" />
             ) : (
               <span className="guardian-header__logo-emoji">
                 <Icons.brand size={22} />
@@ -131,6 +134,7 @@ export function GuardianShell() {
               <div className="guardian-header__sub">অভিভাবক পোর্টাল · {user?.name}</div>
             </div>
           </div>
+          <InstallApp />
           <button type="button" onClick={handleLogout} className="pill guardian-logout-btn">
             লগআউট
           </button>
@@ -173,6 +177,8 @@ export function GuardianShell() {
           })}
         </nav>
       </header>
+
+      <OfflineStatusBar />
 
       <main className="guardian-main">
         {loadError && (

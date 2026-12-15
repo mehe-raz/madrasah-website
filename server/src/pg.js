@@ -1,6 +1,6 @@
 const tenantContext = require("./tenantContext");
 const failover = require("./dbFailover");
-const { mirrorWrite } = require("./lib/backupMirror");
+const { mirrorWrite, mirrorTransaction } = require("./lib/backupMirror");
 
 // ----------------------------------------------------------------------------
 // `pool` used to be a single node-pg Pool exported directly. It's now a Proxy
@@ -27,13 +27,21 @@ function isUniqueViolation(err) {
   return err?.code === "23505";
 }
 
-function clientHelpers(client) {
+// `writeLog`, when given, collects every write statement run through these
+// helpers (in order) so withTransaction can mirror them to the backup
+// database as one unit AFTER a successful COMMIT — see backupMirror.js.
+function clientHelpers(client, writeLog) {
+  const exec = async (text, params) => {
+    const result = await client.query(text, params);
+    if (writeLog && isWriteStatement(text)) writeLog.push({ text, params });
+    return result;
+  };
   return {
-    query: (text, params) => client.query(text, params),
-    get: async (text, params) => (await client.query(text, params)).rows[0],
-    all: async (text, params) => (await client.query(text, params)).rows,
+    query: (text, params) => exec(text, params),
+    get: async (text, params) => (await exec(text, params)).rows[0],
+    all: async (text, params) => (await exec(text, params)).rows,
     run: async (text, params) => {
-      const result = await client.query(text, params);
+      const result = await exec(text, params);
       return {
         rowCount: result.rowCount,
         insertId: result.rows[0]?.id,
@@ -58,7 +66,7 @@ function activeClient() {
 // backup, it never affects what happens against the (authoritative, for
 // reads) active pool, so a false positive/negative just means one extra or
 // one skipped mirror attempt, not a correctness issue for the live response.
-const WRITE_RE = /^\s*(insert|update|delete|create|alter|drop|truncate|grant|revoke)\b/i;
+const WRITE_RE = /^\s*(insert|update|delete|create|alter|drop|truncate|grant|revoke|do)\b/i;
 
 function isWriteStatement(text) {
   return WRITE_RE.test(text);
@@ -128,9 +136,12 @@ async function withTransaction(fn) {
     // reset) belongs to the tenant-resolution middleware, not to us, so no
     // client.release() here.
     await tenantClient.query("BEGIN");
+    const writeLog = [];
     try {
-      const result = await fn(clientHelpers(tenantClient));
+      const result = await fn(clientHelpers(tenantClient, writeLog));
       await tenantClient.query("COMMIT");
+      // Only a committed transaction is mirrored; a ROLLBACK discards the log.
+      mirrorTransaction(writeLog);
       return result;
     } catch (err) {
       await tenantClient.query("ROLLBACK");
@@ -139,10 +150,12 @@ async function withTransaction(fn) {
   }
 
   const client = await pool.connect();
+  const writeLog = [];
   try {
     await client.query("BEGIN");
-    const result = await fn(clientHelpers(client));
+    const result = await fn(clientHelpers(client, writeLog));
     await client.query("COMMIT");
+    mirrorTransaction(writeLog);
     return result;
   } catch (err) {
     await client.query("ROLLBACK");

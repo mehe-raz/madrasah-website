@@ -10,6 +10,14 @@
 - Ensure `DATABASE_URL` points at your PostgreSQL instance and take regular backups (Settings → Data Backup, or `psql`/`pg_dump` directly).
 - Test login, attendance save, PDF export, backup download, and delete approval after deployment.
 
+## Backups (institution Drive copies + company copies)
+
+- Nightly backups only run if something calls `POST /api/backup/cron-run` (Cloud Scheduler) with the
+  `x-cron-secret` header matching `BACKUP_CRON_SECRET`. Without both, no scheduled backup of any kind runs.
+- The company's own encrypted copy of every institution needs `MULTI_TENANT_MODE=true`, `BACKUP_ENCRYPTION_KEY`
+  and the `COMPANY_BACKUP_S3_*` variables (a private R2/B2 bucket).
+- Full to-do list with commands and verification steps: `docs/PENDING_SETUP.md`.
+
 ## Single Server Deployment
 
 - Build the frontend with `npm run build`.

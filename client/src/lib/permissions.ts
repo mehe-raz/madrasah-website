@@ -22,7 +22,13 @@ export type Permission =
   | "shifts"
   // docs/CCTV_INTEGRATION_PLAN.md, Phase 2 — camera bridge + camera CRUD
   // (routes/cameras.js). Admin/Super Admin only.
-  | "cameras";
+  | "cameras"
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ১ — gate rule book (routes/gate.js).
+  // Admin/Super Admin only.
+  | "gate"
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ৩ — leave passes (routes/gatePasses.js).
+  // Admin/Super Admin + Teacher (own classes).
+  | "gatePass";
 
 const ROLE_PERMISSIONS_MAP: Record<string, readonly string[]> = ROLE_PERMISSIONS;
 

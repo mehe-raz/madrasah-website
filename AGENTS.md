@@ -16,6 +16,12 @@ server). There is no CI and no second reviewer — this file, plus
    handoff rules) unless the user's current message clearly asks for
    something else. If it says `Status: DONE`, there's nothing to carry over.
 
+If the user says "ধাপ N কমপ্লিট করো" (complete step N), read
+`docs/MOBILE_APP_PLAN.md` and do only that step.
+If the user says "গেট ভাগ N কমপ্লিট করো" (gate part N, attendance machine / gate lock
+rules), read `docs/GATE_ACCESS_PLAN.md` and do only that part. That file also lists
+every other open work area and how to hand over between agents.
+
 ## Non-negotiable rules
 
 1. **One task at a time, minimal diff.** Touch only the files needed for the
@@ -198,7 +204,50 @@ part of an unrelated task.
   variant instead of the original upload): `client/src/lib/cloudinaryImage.ts`
   (`cloudinaryResize`)
 - Client code-splitting pattern: `lazy()` imports in `client/src/App.tsx`
+- Backup health ("ব্যাকআপ অবস্থা" card): pure green/yellow/red rules + device
+  label + server-managed config keys in `server/src/lib/backupStatus.js`;
+  API `GET /api/backup/status`; UI `client/src/components/BackupStatusCard.tsx`
+- Two Google Drive accounts ("slots": `primary` → settings key `googleDriveAuth`,
+  `secondary` → `googleDriveAuth2`): every backup uploads to both independently
+  (own dedupe hash, own prune, own failure alert) in `createBackup()`; routes
+  take `?slot=primary|secondary`, `GET /api/backup/google/accounts` returns both.
+  Drive retention (recent N + newest-of-each-month for M months) is the pure
+  `selectBackupsToKeep()` in `server/src/lib/backupRetention.js`.
+- Company-side copy of every institution (`server/src/lib/companyBackup.js`,
+  S3-compatible storage via `s3Lite.js`, env `COMPANY_BACKUP_S3_*`): runs in the
+  nightly `/cron-run`, independent of institution settings; status in
+  `registry.platform_settings` (`company_backup:<code>`); platform routes
+  `/api/platform/backups/*` (health, copy list, run now, restore-preview, restore —
+  restore is super_admin only, needs a fresh company safety copy first, keeps the
+  institution's current Drive connections). Plan + status board: `docs/COMPANY_BACKUP_PLAN.md`.
+- Recycle bin (30-day undo for deleted students/users/income/payments/expenses/results):
+  `deleteToBin(type, id, actor)` / `restoreFromBin()` / `purgeExpired()` in `server/src/lib/recycleBin.js` —
+  use `deleteToBin` instead of a bare `DELETE` for those entities; API `/api/recycle-bin`;
+  sweep in `server/src/recycleBinScheduler.js`. Details: `docs/COMPANY_BACKUP_PLAN.md` (ধাপ ৪-ক, ৪-খ).
+- Monthly restore test of company copies (scratch schema, always rolled back):
+  `server/src/lib/restoreTest.js` (+ pure logic in `restoreTestHealth.js`), run from `/cron-run`; result in the
+  platform admin "ব্যাকআপ স্বাস্থ্য" list. Details: `docs/COMPANY_BACKUP_PLAN.md` (ধাপ ৪-গ).
+- Offline readiness: `client/public/sw.js` precaches every page of the user's audience from `dist/precache-manifest.json`
+  (built by the plugin in `client/vite.config.ts` → `client/build-tools/precacheManifest.ts`); the GET-response cache is capped by
+  `client/src/lib/offlineCachePolicy.ts`; `storagePersistence.ts` asks Chrome to keep IndexedDB. Tests: `npm run test:offline`.
+  Details: `docs/OFFLINE_FIRST_TESTING.md` §4.
+- Offline DATA pre-download after login (today's attendance sheet, student/fee lists, guardian children…):
+  `client/src/lib/offlinePrewarmPlan.ts` (pure plan + runner) + `offlinePrewarm.ts` (glue); the calls MUST match the screens' calls
+  argument-for-argument (the offline cache key is the exact URL). Details: `docs/OFFLINE_FIRST_TESTING.md` §5.
+- Android app (Trusted Web Activity, opens in Android Studio via the `android/` folder; no own code, loads the deployed PWA):
+  config in `android/app-config.properties` + `android/profiles/*.properties` (3 app types: staff default, `PROFILE=guardian`,
+  `PROFILE=platform`), assetlinks generator `android/scripts/assetlinks.js` →
+  `server/well-known/assetlinks.json`. Guide: `android/README.md`; status: `docs/MOBILE_APP_PLAN.md` (ধাপ ৭).
+- Institution → platform operator messages (support inbox, tables in the REGISTRY schema):
+  `server/src/lib/support.js`, institution routes `routes/support.js` (`/api/support`), operator routes in
+  `routes/platform.js` (`/api/platform/support/*`), UI `client/src/modules/Support.tsx` + the "বার্তা" modal in
+  `server/public-platform/app.js`. Details: `docs/COMPANY_BACKUP_PLAN.md` (ধাপ ৩-৩).
 - Service worker / asset caching: `client/public/sw.js`
+- Login/logout offline & push cleanup (`activateOfflineOwner`, `countUnsyncedAfterFlush`,
+  `removePushSubscription`): `client/src/lib/sessionCleanup.ts`; owner-scoped offline
+  data in `client/src/lib/offlineSession.ts`
+- Service-worker registration + "new version" state (`registerServiceWorker`,
+  `applyUpdate`): `client/src/lib/swUpdate.ts`; surfaced by `OfflineStatusBar`
 - Design-system UI primitives: `client/src/components/ui/` (`Button`,
   `Input`, `Select`, `Textarea`, `Field`, `Card`, `ReadonlyValue`) backed by
   the `.ds-*` classes in `client/src/index.css` — see "Design System
@@ -223,6 +272,29 @@ part of an unrelated task.
   this from `routes/platform.js` (the one file allowed to cross the
   registry/tenant-schema boundary) — see that file's `/sms-topups/*`
   routes for the pattern.
+- Gate access rules (pure, no DB/machine code): `decideAccess()`,
+  `expectedRoster()`, `effectiveMode()`, `isGateOpen()` in
+  `server/src/lib/gateRules.js` — the one place the gate's time-window /
+  holiday / always-blocked / open-closed / leave-pass logic lives (see
+  `docs/GATE_ACCESS_PLAN.md`). Reuse it; don't re-derive gate rules elsewhere.
+- Gate open/closed state (DB side): `readGateState()`, `writeGateState()`,
+  `closeStaleGate()` in `server/src/lib/gateState.js` (pure transitions are
+  `buildOpenState`/`buildClosedState`/`needsAutoClose` in `gateRules.js`);
+  5-minute sweep in `server/src/gateScheduler.js`.
+- Leave passes (DB side): `readPassLimits()`, `expireOldPasses()` in
+  `server/src/lib/gatePasses.js`; length rules `buildPassWindow()` /
+  `normalizePassLimits()` in `gateRules.js`; routes `/api/gate-passes`
+  (permission `gatePass`, Teacher scoped by `teacherScope`).
+- Machine command queue: `enqueueForActiveDevices()`, `claimForDevice()`,
+  `ackCommand()` in `server/src/lib/deviceCommands.js`; gate/pass → machine
+  mapping in `server/src/lib/gateMachineSync.js`. The ZKTeco command language
+  lives ONLY in `server/src/lib/zktecoCommands.js` (unverified on real hardware —
+  see its header); don't write ZKTeco command strings anywhere else.
+- Device "last contact": `touchDeviceSeen()` / `readSeenMap()` / `connectionState()`
+  in `server/src/lib/deviceStatus.js` (kept in `settings`, no schema column);
+  re-sending failed machine commands: `retryFailedCommands()` in
+  `server/src/lib/deviceCommandRetry.js` (replaces stale commands with the
+  current state — never replays them verbatim).
 
 ## Single source of truth
 

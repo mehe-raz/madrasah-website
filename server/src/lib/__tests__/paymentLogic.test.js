@@ -63,3 +63,23 @@ describe("computePaymentOutcome", () => {
     expect(computePaymentOutcome(1000, 1500)).toEqual({ isConflict: false, newDue: 0, status: "Completed" });
   });
 });
+
+import { isOverpayment, overpaymentMessage, httpError } from "../paymentLogic.js";
+
+describe("isOverpayment", () => {
+  it("is true only when due > 0 and the payment exceeds it", () => {
+    expect(isOverpayment(1000, 1500)).toBe(true);
+    expect(isOverpayment(1000, 1000)).toBe(false);
+    expect(isOverpayment(1000, 400)).toBe(false);
+  });
+
+  it("is false when due is 0 (that case is a conflict, not an overpayment)", () => {
+    expect(isOverpayment(0, 500)).toBe(false);
+    expect(isOverpayment(undefined, 500)).toBe(false);
+  });
+
+  it("message mentions the due and httpError carries a status", () => {
+    expect(overpaymentMessage(1000)).toContain("1000");
+    expect(httpError(400, "x").httpStatus).toBe(400);
+  });
+});

@@ -27,6 +27,11 @@ const billing = require("../billing");
 const bkashGateway = require("../lib/bkashGateway");
 const gatewayCrypto = require("../lib/gatewayCredentialCrypto");
 const platformGatewayCredentials = require("../lib/platformGatewayCredentials");
+const companyBackup = require("../lib/companyBackup");
+const restoreTest = require("../lib/restoreTest");
+const support = require("../lib/support");
+const supportSchemas = require("../lib/supportSchemas");
+const { validate } = require("../middleware/validate");
 const { signPlatformToken, requirePlatformAuth, requirePlatformRole, cookieOptions } = require("../middleware/platformAuth");
 
 const router = express.Router();
@@ -328,6 +333,85 @@ router.post("/institutions/:id/payments", async (req, res, next) => {
   }
 });
 
+// ============================================================================
+// প্রতিষ্ঠানের বার্তা (support inbox) — institutions write to the platform
+// operator from inside their app (routes/support.js); the operator reads and
+// answers here. Any platform admin (incl. read-only "manager") can read;
+// replying / closing needs super_admin/admin. Data: lib/support.js.
+// ============================================================================
+
+router.get("/support/threads", async (req, res, next) => {
+  try {
+    const parsed = supportSchemas.platformListQuerySchema.safeParse(req.query);
+    if (!parsed.success) return res.status(400).json({ error: "Validation failed" });
+    const [items, summary] = await Promise.all([support.listForPlatform(parsed.data), support.summaryForPlatform()]);
+    res.json({ summary, items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/support/threads/:id", async (req, res, next) => {
+  try {
+    const parsed = supportSchemas.idParamSchema.safeParse(req.params);
+    if (!parsed.success) return res.status(400).json({ error: "Validation failed" });
+    const detail = await support.getForPlatform(parsed.data.id);
+
+    // For a "data problem" the first question is "do we have a good copy?" —
+    // show the institution's backup + restore-test health beside the thread.
+    // Best effort: never block reading the message.
+    let backup = null;
+    try {
+      const code = detail.thread.institutionCode;
+      const copy = (await companyBackup.listHealth()).find((r) => r.code === code);
+      const test = (await restoreTest.listHealth()).find((r) => r.code === code);
+      backup = {
+        copy: copy ? { level: copy.health.level, message: copy.health.message, lastSuccessAt: copy.state?.lastSuccessAt || "" } : null,
+        restoreTest: test ? { level: test.health.level, message: test.health.message, lastPassedAt: test.state?.lastPassedAt || "" } : null,
+      };
+    } catch (e) {
+      console.warn("support thread backup health unavailable:", e.message);
+    }
+    res.json({ ...detail, backup });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/support/threads/:id/reply", requirePlatformRole("super_admin", "admin"), validate(supportSchemas.messageSchema), async (req, res, next) => {
+  try {
+    const parsed = supportSchemas.idParamSchema.safeParse(req.params);
+    if (!parsed.success) return res.status(400).json({ error: "Validation failed" });
+    const threadId = parsed.data.id;
+    const institutionId = await support.addMessage({
+      threadId,
+      sender: "platform",
+      senderName: req.platformAdmin.name || req.platformAdmin.email,
+      body: req.body.body,
+    });
+    const detail = await support.getForPlatform(threadId);
+    await registryDb.logAction(institutionId, req.platformAdmin.email, "support_reply", { threadId });
+    const inst = await registryDb.getInstitutionById(institutionId);
+    if (inst) {
+      support.notifyInstitutionOfReply({ institution: inst, threadId, subject: detail.thread.subject, body: req.body.body }).catch(() => {});
+    }
+    res.json(detail);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/support/threads/:id/status", requirePlatformRole("super_admin", "admin"), validate(supportSchemas.platformStatusSchema), async (req, res, next) => {
+  try {
+    const parsed = supportSchemas.idParamSchema.safeParse(req.params);
+    if (!parsed.success) return res.status(400).json({ error: "Validation failed" });
+    await support.setStatus({ threadId: parsed.data.id, status: req.body.status });
+    res.json(await support.getForPlatform(parsed.data.id));
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ----------------------------------------------------------------------------
 // BUSINESS_READINESS_ROADMAP.md Phase 8D — SMS wallet manual top-up
 // approval. sms_wallets/sms_transactions live in each tenant's own schema
@@ -563,6 +647,200 @@ router.post("/migrations/run", requirePlatformRole("super_admin"), async (req, r
     res.json(result);
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+});
+
+// ============================================================================
+// Company-side backup health (ধাপ ৩-১, docs/COMPANY_BACKUP_PLAN.md)
+// ============================================================================
+// The company keeps its own encrypted copy of every institution's data
+// (lib/companyBackup.js). These routes only REPORT on those copies and let an
+// operator trigger a fresh one — they never download or restore data (restore
+// from the company side is the next step, 3-2). Any logged-in platform admin
+// (incl. read-only "manager") can view; creating a copy needs super_admin/admin.
+
+router.get("/backups/status", async (_req, res, next) => {
+  try {
+    const setup = companyBackup.describeSetup();
+    const cfg = companyBackup.getConfig();
+    const rows = await companyBackup.listHealth();
+    // ধাপ ৪-গ: last monthly restore test per institution (a failure to read it
+    // must never hide the copy list itself).
+    const testByCode = new Map();
+    try {
+      for (const t of await restoreTest.listHealth()) testByCode.set(t.code, t);
+    } catch (e) {
+      console.warn("restore test status unavailable:", e.message);
+    }
+    res.json({
+      configured: setup.configured,
+      missing: setup.missing,
+      multiTenant: process.env.MULTI_TENANT_MODE === "true",
+      retention: { keepRecent: cfg.keepRecent, keepMonthly: cfg.keepMonthly, intervalHours: cfg.intervalHours },
+      summary: companyBackup.summarizeHealth(rows),
+      items: rows.map((r) => ({
+        id: r.id,
+        code: r.code,
+        name: r.name,
+        status: r.status,
+        level: r.health.level,
+        message: r.health.message,
+        lastSuccessAt: r.state?.lastSuccessAt || "",
+        lastCopyAt: r.state?.lastCopyAt || "",
+        lastStatus: r.state?.lastStatus || "",
+        lastSizeBytes: r.state?.lastSizeBytes || 0,
+        lastRowCount: r.state?.lastRowCount || 0,
+        tenant: r.state?.tenant || null,
+        restoreTest: testByCode.has(r.code)
+          ? {
+              level: testByCode.get(r.code).health.level,
+              message: testByCode.get(r.code).health.message,
+              lastTestAt: testByCode.get(r.code).state?.lastTestAt || "",
+              lastPassedAt: testByCode.get(r.code).state?.lastPassedAt || "",
+              lastStatus: testByCode.get(r.code).state?.lastStatus || "",
+              lastCopy: testByCode.get(r.code).state?.lastCopy || "",
+              lastRows: testByCode.get(r.code).state?.lastRows || 0,
+              lastTables: testByCode.get(r.code).state?.lastTables || 0,
+              problems: testByCode.get(r.code).state?.lastProblems || [],
+              warnings: testByCode.get(r.code).state?.lastWarnings || [],
+            }
+          : null,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ধাপ ৪-গ — run the restore test for one institution now. Safe: it loads the
+// newest company copy into a scratch schema that is rolled back (see
+// lib/restoreTest.js); it never changes live data.
+router.post("/backups/:id/restore-test", requirePlatformRole("super_admin", "admin"), async (req, res, next) => {
+  try {
+    if (!companyBackup.isConfigured()) {
+      return res.status(400).json({ error: "কোম্পানির ব্যাকআপ স্টোরেজ সেটআপ করা নেই।" });
+    }
+    const inst = await registryDb.getInstitutionById(Number(req.params.id));
+    if (!inst) return res.status(404).json({ error: "প্রতিষ্ঠান খুঁজে পাওয়া যায়নি" });
+    if (inst.status === "cancelled") {
+      return res.status(400).json({ error: "বাতিল প্রতিষ্ঠানের রিস্টোর পরীক্ষা হয় না।" });
+    }
+    // Required lazily: routes/backup.js starts its own timers when loaded.
+    const result = await require("./backup").company.testRestore(inst);
+    await registryDb.logAction(inst.id, req.platformAdmin.email, "company_restore_test", {
+      status: result.status,
+      problems: result.problems.length,
+    });
+    res.json({
+      ok: true,
+      result: {
+        status: result.status,
+        copy: result.copyName || "",
+        rows: result.rows || 0,
+        tables: result.tables || 0,
+        problems: result.problems,
+        warnings: result.warnings,
+        durationMs: result.durationMs,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/backups/:id/files", async (req, res, next) => {
+  try {
+    if (!companyBackup.isConfigured()) {
+      return res.status(400).json({ error: "কোম্পানির ব্যাকআপ স্টোরেজ সেটআপ করা নেই।" });
+    }
+    const inst = await registryDb.getInstitutionById(Number(req.params.id));
+    if (!inst) return res.status(404).json({ error: "প্রতিষ্ঠান খুঁজে পাওয়া যায়নি" });
+    res.json({ institution: { id: inst.id, name: inst.name, code: inst.code }, files: await companyBackup.listCopies(inst.code) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/backups/:id/run", requirePlatformRole("super_admin", "admin"), async (req, res, next) => {
+  try {
+    if (!companyBackup.isConfigured()) {
+      return res.status(400).json({ error: "কোম্পানির ব্যাকআপ স্টোরেজ সেটআপ করা নেই।" });
+    }
+    const inst = await registryDb.getInstitutionById(Number(req.params.id));
+    if (!inst) return res.status(404).json({ error: "প্রতিষ্ঠান খুঁজে পাওয়া যায়নি" });
+    if (inst.status === "cancelled") {
+      return res.status(400).json({ error: "বাতিল প্রতিষ্ঠানের নতুন কপি নেওয়া হয় না।" });
+    }
+    // Required lazily: routes/backup.js starts its own timers when loaded.
+    const result = await require("./backup").company.runForInstitution(inst, { force: true });
+    await registryDb.logAction(inst.id, req.platformAdmin.email, "company_backup_run", {
+      status: result.status,
+      error: result.error || undefined,
+    });
+    if (result.status === "failed") return res.status(502).json({ error: result.error || "কপি নেওয়া যায়নি", result });
+    res.json({ ok: true, result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---- Restore from a company copy (ধাপ ৩-২) --------------------------------
+// super_admin ONLY — this replaces live institution data. Two steps so nothing
+// is changed by accident: (1) preview = compare row counts, changes nothing;
+// (2) restore = needs the exact institution name typed back, takes a fresh
+// company safety copy first (restore is refused if that fails), restores only
+// the ticked sections and keeps the institution's Google Drive connections.
+
+router.post("/backups/:id/restore-preview", requirePlatformRole("super_admin"), async (req, res, next) => {
+  try {
+    if (!companyBackup.isConfigured()) return res.status(400).json({ error: "কোম্পানির ব্যাকআপ স্টোরেজ সেটআপ করা নেই।" });
+    const inst = await registryDb.getInstitutionById(Number(req.params.id));
+    if (!inst) return res.status(404).json({ error: "প্রতিষ্ঠান খুঁজে পাওয়া যায়নি" });
+    const { file } = req.body || {};
+    const report = await require("./backup").company.previewCopy(inst, file);
+    res.json({ institution: { id: inst.id, name: inst.name, code: inst.code }, file, ...report });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+});
+
+router.post("/backups/:id/restore", requirePlatformRole("super_admin"), async (req, res, next) => {
+  try {
+    if (!companyBackup.isConfigured()) return res.status(400).json({ error: "কোম্পানির ব্যাকআপ স্টোরেজ সেটআপ করা নেই।" });
+    const inst = await registryDb.getInstitutionById(Number(req.params.id));
+    if (!inst) return res.status(404).json({ error: "প্রতিষ্ঠান খুঁজে পাওয়া যায়নি" });
+    const { file, tables, confirmName } = req.body || {};
+    if (String(confirmName || "").trim() !== String(inst.name || "").trim()) {
+      return res.status(400).json({ error: "নিশ্চিত করতে প্রতিষ্ঠানের নাম হুবহু লিখুন।" });
+    }
+    const backupRouter = require("./backup");
+    await registryDb.logAction(inst.id, req.platformAdmin.email, "company_backup_restore_started", { file, tables });
+    try {
+      const out = await backupRouter.company.restoreFromCopy(inst, { fileName: file, tables, admin: req.platformAdmin });
+      await registryDb.logAction(inst.id, req.platformAdmin.email, "company_backup_restore_done", {
+        file,
+        tables: out.report.tables,
+        restoredRows: out.report.restoredRows,
+        safetyCopy: out.safetyCopy,
+      });
+      res.json({
+        ok: true,
+        message: "ডাটা সফলভাবে ফেরানো হয়েছে।",
+        safetyCopy: out.safetyCopy,
+        localSafetyBackup: out.localSafetyBackup,
+        report: out.report,
+      });
+    } catch (e) {
+      await registryDb
+        .logAction(inst.id, req.platformAdmin.email, "company_backup_restore_failed", { file, tables, error: e.message })
+        .catch(() => {});
+      if (e instanceof backupRouter.company.RestoreLockError) return res.status(409).json({ error: e.message });
+      if (e.status) return res.status(e.status).json({ error: e.message });
+      return res.status(500).json({ error: e.message || "রিস্টোর ব্যর্থ হয়েছে" });
+    }
+  } catch (err) {
     next(err);
   }
 });

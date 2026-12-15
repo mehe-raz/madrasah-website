@@ -34,9 +34,13 @@ const ROLE_PERMISSIONS = {
   // only (same tier as "shifts"/"staff" — not a day-to-day role like Teacher
   // or Accountant). Super Admin gets it via "*" already; only Admin needs an
   // explicit entry here.
-  Admin: ["dashboard", "students", "attendance", "income", "expenses", "hifz", "reports", "settings", "website", "websiteGallery", "websiteNotices", "results", "assignments", "staff", "staffAttendance", "shifts", "cameras"],
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ১ — "gate" gates routes/gate.js (gate
+  // schedule/holiday/per-person rules). Admin/Super Admin only; Super Admin
+  // already has it via "*". ভাগ ৩ — "gatePass" gates routes/gatePasses.js
+  // (leave passes): Admin + Teacher (own classes only, via teacherScope).
+  Admin: ["dashboard", "students", "attendance", "income", "expenses", "hifz", "reports", "settings", "website", "websiteGallery", "websiteNotices", "results", "assignments", "staff", "staffAttendance", "shifts", "cameras", "gate", "gatePass"],
   Accountant: ["dashboard", "income", "expenses", "reports"],
-  Teacher: ["attendance", "hifz", "results", "assignments"],
+  Teacher: ["attendance", "hifz", "results", "assignments", "gatePass"],
   "Hostel Manager": ["dashboard", "students", "attendance"],
 };
 
@@ -136,6 +140,15 @@ const ROUTE_PERMISSION = {
   // /api/shifts and /api/class-shifts uses separate entries — here bridges
   // and cameras are in the same router file so one prefix is enough.
   "/api/cameras": "cameras",
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ১ — gate rule book (time windows,
+  // holidays, per-person always/scheduled/blocked). Admin/Super Admin only
+  // (Super Admin via "*"). NOTE for ভাগ ৩: Teacher needs leave passes
+  // ("gatePass"), so passes must live under their own prefix, not here —
+  // this map matches by the first path segment only.
+  "/api/gate": "gate",
+  // ভাগ ৩ — leave passes, own prefix because this map matches the first path
+  // segment only ("/api/gate" would give Teacher nothing).
+  "/api/gate-passes": "gatePass",
 };
 
 module.exports = { ROLE_PERMISSIONS, ROUTE_PERMISSION };

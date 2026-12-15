@@ -28,7 +28,7 @@ router.post("/:id/approve", async (req, res) => {
     const payload = row.payload ? JSON.parse(row.payload) : {};
     ok = await applyUserUpdate(row.entityId, payload);
   } else {
-    ok = await deleteEntity(row.entityType, row.entityId);
+    ok = await deleteEntity(row.entityType, row.entityId, req.user);
   }
   await db.run(
     'UPDATE delete_requests SET status = $1, "resolvedAt" = $2, "resolvedBy" = $3 WHERE id = $4',

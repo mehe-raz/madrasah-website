@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { PARA_NAMES } from "../data/mockData";
 import { api } from "../lib/api";
+import { getAllOutboxEntries } from "../lib/offlineDb";
+import { PARA_PATH, sortOldestFirst } from "../lib/syncPolicy";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useAppSettings } from "../context/AppSettingsContext";
 import { classTreeLabel } from "../lib/classTree";
@@ -8,6 +10,18 @@ import { C } from "../theme/colors";
 import type { Student } from "../types";
 
 const TOTAL_PARAS = 30;
+
+/** The saved list, with para counts still waiting on this phone applied. */
+async function loadHifzStudents(): Promise<Student[]> {
+  const list = await api.getHifzStudents();
+  const queued = await getAllOutboxEntries().catch(() => []);
+  const paras = new Map<number, number>();
+  for (const e of sortOldestFirst(queued)) {
+    const match = PARA_PATH.exec(e.path);
+    if (match && e.status !== "failed") paras.set(Number(match[1]), (e.body as { para: number }).para);
+  }
+  return list.map((s) => ({ ...s, para: paras.get(s.id) ?? s.para }));
+}
 
 export function HifzTracking() {
   const { t, classTree } = useAppSettings();
@@ -20,14 +34,14 @@ export function HifzTracking() {
   const [loadError, setLoadError] = useState(false);
   const [paraSaving, setParaSaving] = useState(false);
   const [paraError, setParaError] = useState("");
+  const [queuedMessage, setQueuedMessage] = useState("");
   const isMobile = useMediaQuery("(max-width: 768px)");
 
   useEffect(() => {
     // Previously this had no .catch() at all — a failed load left the
     // (originally fake mock) student list on screen forever with no way
     // for a teacher to know the real data never arrived.
-    api
-      .getHifzStudents()
+    loadHifzStudents()
       .then((list) => {
         setHifzStudents(list);
         setSelected((prev) => prev || list[0] || null);
@@ -51,7 +65,9 @@ export function HifzTracking() {
     setParaSaving(true);
     setParaError("");
     try {
-      const updated = await api.updatePara(selected.id, clamped);
+      const result = await api.updateParaOrQueue(selected.id, clamped);
+      const updated = result.data ?? { ...selected, para: clamped };
+      setQueuedMessage(result.queued ? t.offline.queuedForSync : "");
       setSelected(updated);
       setHifzStudents((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
     } catch (err) {
@@ -65,14 +81,17 @@ export function HifzTracking() {
     setSaving(true);
     setError("");
     try {
-      await api.saveSabaq(selected.id, sabaq);
+      const result = await api.saveSabaqOrQueue(selected.id, sabaq);
+      setQueuedMessage(result.queued ? t.offline.queuedForSync : "");
       // Previously this ran unconditionally (even after a swallowed
       // error), so "Saved" showed and the textarea kept stale text even
       // when the log never reached the server. Now only a confirmed
       // save clears the field and shows success.
       setSabaq("");
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      if (!result.queued) {
+        setSaved(true);
+        setTimeout(() => setSaved(false), 2000);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "সংরক্ষণ ব্যর্থ হয়েছে");
     } finally {
@@ -83,6 +102,7 @@ export function HifzTracking() {
   return (
     <div>
       <h2 style={{ fontSize: 22, fontWeight: 700, color: C.text, marginBottom: 20 }}>{t.hifz.title}</h2>
+      {queuedMessage && <div className="alert alert--amber">{queuedMessage}</div>}
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "260px 1fr", gap: 20 }}>
         <div style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 16 }}>
           <h3 style={{ fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 12 }}>{t.hifz.dept}</h3>

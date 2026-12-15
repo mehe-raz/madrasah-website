@@ -41,6 +41,7 @@ export function Expenses() {
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ cat: "", amount: "", note: "" });
   const [error, setError] = useState("");
+  const [queuedMessage, setQueuedMessage] = useState("");
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -110,10 +111,15 @@ export function Expenses() {
     }
     setSaving(true);
     setError("");
+    setQueuedMessage("");
     try {
-      await api.createExpense({ cat: form.cat, amount: Number(form.amount), note: form.note });
+      const result = await api.createExpenseOrQueue({ cat: form.cat, amount: Number(form.amount), note: form.note });
       setForm({ cat: "", amount: "", note: "" });
       setShowAdd(false);
+      if (result.queued) {
+        setQueuedMessage(t.offline.queuedForSync);
+        return;
+      }
       // A new row changes both the current page and the summary totals,
       // so re-fetch from the server rather than patching local state.
       if (page === 1) load(1);
@@ -159,6 +165,8 @@ export function Expenses() {
       {error && (
         <div style={{ color: C.rose, background: C.roseL, borderRadius: 8, padding: 10, marginBottom: 16, fontSize: 13 }}>{error}</div>
       )}
+
+      {queuedMessage && <div className="alert alert--amber">{queuedMessage}</div>}
 
       <p style={{ fontSize: 13, color: C.muted, marginBottom: 10 }}>{t.expenses.quickAdd}</p>
       <div style={{ display: "flex", gap: 8, marginBottom: 20, flexWrap: "wrap" }}>

@@ -11,6 +11,8 @@ const { requirePlanFeature } = require("../middleware/planGate");
 // report needs no new lateness math of its own.
 const { resolveShiftForClass, resolveShiftForStaff, lateMinutesFor } = require("../lib/attendanceSchedule");
 
+const { bdDate } = require("../lib/bdTime");
+
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
 router.use(requirePermission("reports"));
@@ -18,8 +20,10 @@ router.use(requirePermission("reports"));
 router.use(requirePlanFeature("reportsExport"));
 
 function parseRange(from, to) {
-  const f = from || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
-  const t = to || new Date().toISOString().slice(0, 10);
+  // Bangladesh "today" (same as dashboard.js) so default ranges match the dates records are saved with.
+  const today = bdDate();
+  const f = from || `${today.slice(0, 7)}-01`;
+  const t = to || today;
   return { from: f, to: t };
 }
 

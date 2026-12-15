@@ -88,4 +88,37 @@ async function notifyMirrorFailing(reason, consecutiveFailures) {
   );
 }
 
-module.exports = { notifyFailover, notifyMirrorFailing };
+// One digest e-mail for every institution whose COMPANY-side backup copy is in
+// trouble (see lib/companyBackup.js). `rows` = [{ name, code, health: {message} }].
+// Returns true only if the mail was actually sent, so the caller records the
+// alert time (and therefore repeats at most once a day) only for real sends.
+async function notifyCompanyBackupProblems(rows) {
+  if (!rows || !rows.length) return false;
+  const to = ownerEmail();
+  if (!to) {
+    console.warn("[backupAlert] PLATFORM_OWNER_EMAIL not set — skipping company backup alert");
+    return false;
+  }
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const items = rows
+    .map((r) => `<li><strong>${esc(r.name)}</strong> (${esc(r.code)}) — ${esc(r.health?.message)}</li>`)
+    .join("");
+  try {
+    await sendMail({
+      to,
+      subject: `⚠️ কোম্পানির ব্যাকআপ কপি: ${rows.length}টি প্রতিষ্ঠানে সমস্যা`,
+      html: `
+        <p>নিচের প্রতিষ্ঠানগুলোর <strong>কোম্পানির নিজস্ব ব্যাকআপ কপি</strong> ঠিকমতো নেওয়া হচ্ছে না:</p>
+        <ul>${items}</ul>
+        <p>Super-Admin প্যানেল → "ব্যাকআপ স্বাস্থ্য" থেকে বিস্তারিত দেখুন এবং প্রয়োজনে "এখনই কপি নিন" চাপুন।</p>
+        <p>সময়: ${new Date().toISOString()}</p>
+      `,
+    });
+    return true;
+  } catch (err) {
+    console.error("[backupAlert] Failed to send company backup alert:", err.message);
+    return false;
+  }
+}
+
+module.exports = { notifyFailover, notifyMirrorFailing, notifyCompanyBackupProblems };

@@ -8,6 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "../lib/api";
+import { useLanguage } from "./AppSettingsContext";
+import { clearOfflineSessionData } from "../lib/offlineSession";
+import { activateOfflineOwner, countUnsyncedAfterFlush, removePushSubscription } from "../lib/sessionCleanup";
 import type { AuthUser } from "../types";
 
 interface AuthContextValue {
@@ -15,7 +18,8 @@ interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
+  /** false = user chose to stay logged in (unsynced offline entries warning). */
+  logout: () => Promise<boolean>;
   refresh: () => Promise<void>;
 }
 
@@ -24,10 +28,12 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const { tr } = useLanguage();
 
   const refresh = useCallback(async () => {
     try {
       const { user: u } = await api.me();
+      activateOfflineOwner(`staff:${u.id}`, u.role);
       setUser(u);
     } catch {
       setUser(null);
@@ -41,18 +47,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const { user: u } = await api.login(email, password);
+    activateOfflineOwner(`staff:${u.id}`, u.role);
     setUser(u);
   }, []);
 
   const register = useCallback(async (name: string, email: string, password: string) => {
     const { user: u } = await api.register(name, email, password);
+    activateOfflineOwner(`staff:${u.id}`, u.role);
     setUser(u);
   }, []);
 
   const logout = useCallback(async () => {
+    const unsynced = await countUnsyncedAfterFlush();
+    if (unsynced > 0 && !window.confirm(tr("offline.logoutPending", { count: unsynced }))) return false;
+    // Push cleanup needs the login cookie, so it runs before the server logout.
+    await removePushSubscription(api.unsubscribePush);
     await api.logout();
+    await clearOfflineSessionData();
     setUser(null);
-  }, []);
+    return true;
+  }, [tr]);
 
   const value = useMemo(
     () => ({ user, loading, login, register, logout, refresh }),

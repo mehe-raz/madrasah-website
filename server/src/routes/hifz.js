@@ -6,6 +6,8 @@ const { LIST_COLUMNS } = require("../models/studentAdmission");
 const { recordAudit } = require("../lib/auditLog");
 const { validate } = require("../middleware/validate");
 const { hifzParaSchema, hifzSabaqSchema } = require("../lib/opsSchemas");
+const { idempotent } = require("../middleware/idempotency");
+const { bdDate } = require("../lib/bdTime");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
@@ -35,14 +37,17 @@ router.patch("/:studentId/para", validate(hifzParaSchema), async (req, res) => {
   res.json(await db.get("SELECT * FROM students WHERE id = $1", [student.id]));
 });
 
-router.post("/:studentId/sabaq", validate(hifzSabaqSchema), async (req, res) => {
+router.post("/:studentId/sabaq", validate(hifzSabaqSchema), idempotent(async (req, res) => {
   const { sabaq } = req.body;
-  const date = new Date().toISOString().slice(0, 10);
+  const date = req.body.date || bdDate();
+  // A definite 404 (not a foreign-key 500), so a queued entry for a deleted
+  // student is shown as failed instead of being retried forever.
+  const student = await db.get("SELECT name, roll FROM students WHERE id = $1", [req.params.studentId]);
+  if (!student) return res.status(404).json({ error: "হিফজ শিক্ষার্থী পাওয়া যায়নি" });
   const result = await db.run(
     'INSERT INTO hifz_logs ("studentId", date, sabaq) VALUES ($1, $2, $3) RETURNING id',
     [req.params.studentId, date, sabaq || ""]
   );
-  const student = await db.get("SELECT name, roll FROM students WHERE id = $1", [req.params.studentId]);
   await recordAudit({
     action: "hifz.sabaq_logged",
     actor: req.user,
@@ -52,7 +57,7 @@ router.post("/:studentId/sabaq", validate(hifzSabaqSchema), async (req, res) => 
     details: { date, sabaq },
   });
   res.status(201).json({ id: result.insertId, studentId: Number(req.params.studentId), date, sabaq });
-});
+}));
 
 router.get("/:studentId/logs", async (req, res) => {
   const logs = await db.all(

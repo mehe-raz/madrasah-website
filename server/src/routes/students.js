@@ -3,7 +3,9 @@ const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { requirePermission } = require("../middleware/rbac");
 const { recordAudit } = require("../lib/auditLog");
+const { deleteToBin } = require("../lib/recycleBin");
 const { idempotent } = require("../middleware/idempotency");
+const { findEditConflicts, conflictMessage, splitBase } = require("../lib/editConflict");
 const { isUniqueViolation } = require("../pg");
 const PDFDocument = require("pdfkit");
 const tenantContext = require("../tenantContext");
@@ -385,10 +387,14 @@ router.post("/", idempotent(async (req, res) => {
   }
 }));
 
-router.patch("/:id", async (req, res) => {
+router.patch("/:id", idempotent(async (req, res) => {
   const existing = await db.get(`SELECT ${RETURNING_COLUMNS} FROM students WHERE id = $1`, [req.params.id]);
   if (!existing) return res.status(404).json({ error: "শিক্ষার্থী পাওয়া যায়নি" });
-  const updated = admissionFromBody(req.body, existing);
+  // Offline edits carry `_base` (what the phone saw): see lib/editConflict.js.
+  const { base, rest: changes } = splitBase(req.body);
+  const conflicts = findEditConflicts(existing, changes, base);
+  if (conflicts.length) return res.status(409).json({ error: conflictMessage(conflicts), conflicts });
+  const updated = admissionFromBody(changes, existing);
 
   const errors = validateAdmission(updated);
   if (Object.keys(errors).length) return res.status(400).json({ error: "Validation failed", errors });
@@ -419,7 +425,7 @@ router.patch("/:id", async (req, res) => {
     if (duplicateMessage) return res.status(409).json({ error: duplicateMessage });
     throw err;
   }
-});
+}));
 
 // Reports > কল-লিস্ট ফিচার (docs/CALL_LIST_PLAN.md, Phase 1): মার্ক করা
 // ("এই মাসে কল দেওয়া হয়েছে") এবং আনমার্ক করা (ভুল করে মার্ক হয়ে গেলে)।
@@ -474,8 +480,8 @@ router.delete("/:id", requirePermission("*"), async (req, res) => {
   const existing = await db.get("SELECT * FROM students WHERE id = $1", [req.params.id]);
   if (!existing) return res.status(404).json({ error: "শিক্ষার্থী পাওয়া যায়নি" });
 
-  await db.run('DELETE FROM attendance WHERE "studentId" = $1', [req.params.id]);
-  await db.run("DELETE FROM students WHERE id = $1", [req.params.id]);
+  // Goes to the recycle bin for 30 days (lib/recycleBin.js) instead of vanishing.
+  await deleteToBin("student", existing.id, req.user);
 
   await recordAudit({
     action: "student.deleted",

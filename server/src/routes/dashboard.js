@@ -5,9 +5,10 @@ const { requirePermission } = require("../middleware/rbac");
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
 router.use(requirePermission("dashboard"));
+const { bdDate } = require("../lib/bdTime");
 
 router.get("/", async (_req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = bdDate();
   const monthStart = `${today.slice(0, 7)}-01`;
 
   // Start of the 6-month window (this month + 5 prior) for the income/expense
@@ -16,7 +17,7 @@ router.get("/", async (_req, res) => {
   // numbers with real aggregates from the database.
   const now = new Date();
   const sixMonthStart = new Date(now.getFullYear(), now.getMonth() - 5, 1).toISOString().slice(0, 10);
-  const sixDayStart = new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const sixDayStart = bdDate(now.getTime() - 5 * 24 * 60 * 60 * 1000);
 
   // All student aggregates computed in one SQL round trip instead of
   // downloading every column (photo URLs, documents JSONB, addresses, etc)
@@ -109,9 +110,9 @@ router.get("/", async (_req, res) => {
   });
   const attendanceData = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(now.getTime() - (5 - i) * 24 * 60 * 60 * 1000);
-    const key = d.toISOString().slice(0, 10);
+    const key = bdDate(d);
     const counts = attendanceByDate[key] || { present: 0, absent: 0, late: 0 };
-    return { day: dayLabels[d.getDay()], ...counts };
+    return { day: dayLabels[new Date(`${key}T00:00:00Z`).getUTCDay()], ...counts };
   });
 
   const deptData = deptRows.map((r) => ({ name: r.name, value: r.value }));

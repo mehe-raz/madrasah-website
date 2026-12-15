@@ -9,14 +9,32 @@ import { Badge } from "../components/Badge";
 import { SkeletonCardList } from "../components/Skeleton";
 import { Button, Card, Field, Input, Select } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
+import { KioskOptions } from "../components/KioskOptions";
+import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
+import { canAccess } from "../lib/permissions";
 import { C } from "../theme/colors";
 import type {
   AttendanceDevice,
   AttendanceDeviceCreateResponse,
   AttendanceDeviceProtocol,
   AttendanceDeviceSecretResponse,
+  DeviceCommandRow,
+  DeviceConnection,
 } from "../types";
+
+// "13 Dec, 02:15 pm" in Bangladesh time, for the last-contact / command times.
+function bdDateTime(iso: string) {
+  return new Date(iso).toLocaleString("en-GB", {
+    timeZone: "Asia/Dhaka",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+const CONNECTION_COLOR: Record<DeviceConnection, string> = { never: C.slate, online: C.emerald, stale: C.amber };
 
 // docs/ATTENDANCE_DEVICE_CENTRALIZED_INGESTION_PLAN.md, Phase 1 — order
 // matches the plan doc's table in section 2 (most-common first).
@@ -131,7 +149,18 @@ function ReadonlyRow({ value }: { value: string }) {
 
 export function AttendanceDevices() {
   const { t } = useLanguage();
+  const { user } = useAuth();
   const navigate = useNavigate();
+  // ভাগ ৫ — resending failed machine commands can change who the gate lets
+  // through, so it is Admin/Super Admin only (server enforces it too).
+  const canRetry = !!user && canAccess(user.role, "gate");
+  // Adding a machine or changing its key/status is Admin/Super Admin only.
+  const canManage = canRetry;
+
+  const [openCmdId, setOpenCmdId] = useState<number | null>(null);
+  const [commands, setCommands] = useState<DeviceCommandRow[]>([]);
+  const [cmdError, setCmdError] = useState("");
+  const [retryMsg, setRetryMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   const [devices, setDevices] = useState<AttendanceDevice[]>([]);
   const [loading, setLoading] = useState(true);
@@ -145,6 +174,7 @@ export function AttendanceDevices() {
   const [createError, setCreateError] = useState("");
 
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [kiosk, setKiosk] = useState<{ id: number; text: string } | null>(null);
   const [secret, setSecret] = useState<{ deviceId: string; secretKey: string; protocol: AttendanceDeviceProtocol } | null>(null);
 
   const load = () => {
@@ -200,6 +230,67 @@ export function AttendanceDevices() {
     }
   };
 
+  const toggleCommands = async (device: AttendanceDevice) => {
+    if (openCmdId === device.id) {
+      setOpenCmdId(null);
+      return;
+    }
+    setOpenCmdId(device.id);
+    setCommands([]);
+    setCmdError("");
+    try {
+      setCommands(await api.attendanceDevices.listCommands(device.id));
+    } catch {
+      setCmdError(t.attendanceDevices.commandsLoadFailed);
+    }
+  };
+
+  const retryFailed = async (device: AttendanceDevice) => {
+    if (!window.confirm(t.attendanceDevices.retryConfirm)) return;
+    setBusyId(device.id);
+    setRetryMsg(null);
+    try {
+      const res = await api.attendanceDevices.retryFailedCommands(device.id);
+      setRetryMsg({ kind: "ok", text: t.attendanceDevices.retryDone.replace("{count}", String(res.retried)) });
+      load();
+      if (openCmdId === device.id) setCommands(await api.attendanceDevices.listCommands(device.id));
+    } catch (err) {
+      setRetryMsg({ kind: "error", text: err instanceof Error && err.message ? err.message : t.attendanceDevices.retryError });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const cmdTypeLabel = (type: string) =>
+    type === "user_group" ? t.attendanceDevices.cmdTypeUserGroup : type === "group_timezone" ? t.attendanceDevices.cmdTypeGroupTimezone : type;
+  const cmdStatusLabel = (status: DeviceCommandRow["status"]) =>
+    ({
+      pending: t.attendanceDevices.cmdStatusPending,
+      sent: t.attendanceDevices.cmdStatusSent,
+      done: t.attendanceDevices.cmdStatusDone,
+      failed: t.attendanceDevices.cmdStatusFailed,
+    })[status];
+
+  const showKioskLink = async (device: AttendanceDevice) => {
+    if (!window.confirm(t.attendanceDevices.kioskLinkConfirm)) return;
+    try {
+      const { path } = await api.attendanceDevices.kioskLink(device.id);
+      setKiosk({ id: device.id, text: `${window.location.origin}${path}` });
+    } catch (err) {
+      setKiosk({ id: device.id, text: err instanceof Error ? err.message : t.attendanceDevices.loadFailed });
+    }
+  };
+
+  const revokeKiosk = async (device: AttendanceDevice) => {
+    if (!window.confirm(t.attendanceDevices.kioskRevokeConfirm)) return;
+    try {
+      await api.attendanceDevices.kioskRevoke(device.id);
+      setKiosk({ id: device.id, text: t.attendanceDevices.kioskRevoked });
+    } catch (err) {
+      setKiosk({ id: device.id, text: err instanceof Error ? err.message : t.attendanceDevices.loadFailed });
+    }
+  };
+
   const regenerate = async (device: AttendanceDevice) => {
     if (!window.confirm(t.attendanceDevices.regenerateConfirm)) return;
     setBusyId(device.id);
@@ -223,39 +314,42 @@ export function AttendanceDevices() {
         </Button>
       </div>
 
-      <Card className="class-post-form">
-        <h3 className="page-header__title">{t.attendanceDevices.formTitle}</h3>
-        {createError && <div className="alert alert--rose">{createError}</div>}
-        <div className="form-grid">
-          <Field label={t.attendanceDevices.deviceIdLabel}>
-            <Input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder={t.attendanceDevices.deviceIdPlaceholder} />
-          </Field>
-          <Field label={t.attendanceDevices.nameLabel}>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t.attendanceDevices.namePlaceholder} />
-          </Field>
-          <Field label={t.attendanceDevices.locationLabel}>
-            <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder={t.attendanceDevices.locationPlaceholder} />
-          </Field>
-          <Field label={t.attendanceDevices.protocolLabel}>
-            <Select value={protocol} onChange={(e) => setProtocol(e.target.value as AttendanceDeviceProtocol)}>
-              {PROTOCOL_OPTIONS.map((p) => (
-                <option key={p} value={p}>
-                  {t.attendanceDevices.protocolLabels[p]}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-        <Button variant="sky" solid onClick={create} disabled={creating}>
-          {creating ? t.attendanceDevices.creating : t.attendanceDevices.create}
-        </Button>
-      </Card>
+      {canManage && (
+        <Card className="class-post-form">
+          <h3 className="page-header__title">{t.attendanceDevices.formTitle}</h3>
+          {createError && <div className="alert alert--rose">{createError}</div>}
+          <div className="form-grid">
+            <Field label={t.attendanceDevices.deviceIdLabel}>
+              <Input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder={t.attendanceDevices.deviceIdPlaceholder} />
+            </Field>
+            <Field label={t.attendanceDevices.nameLabel}>
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t.attendanceDevices.namePlaceholder} />
+            </Field>
+            <Field label={t.attendanceDevices.locationLabel}>
+              <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder={t.attendanceDevices.locationPlaceholder} />
+            </Field>
+            <Field label={t.attendanceDevices.protocolLabel}>
+              <Select value={protocol} onChange={(e) => setProtocol(e.target.value as AttendanceDeviceProtocol)}>
+                {PROTOCOL_OPTIONS.map((p) => (
+                  <option key={p} value={p}>
+                    {t.attendanceDevices.protocolLabels[p]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          <Button variant="sky" solid onClick={create} disabled={creating}>
+            {creating ? t.attendanceDevices.creating : t.attendanceDevices.create}
+          </Button>
+        </Card>
+      )}
 
       <Card>
         <h3 className="page-header__title">{t.attendanceDevices.listTitle}</h3>
 
         {loading && <SkeletonCardList count={2} lines={2} />}
         {!loading && error && <div className="alert alert--rose">{error}</div>}
+        {retryMsg && <div className={`alert ${retryMsg.kind === "ok" ? "alert--emerald" : "alert--rose"}`}>{retryMsg.text}</div>}
         {!loading && !error && devices.length === 0 && <p className="page-subtitle">{t.attendanceDevices.noDevices}</p>}
 
         {!loading &&
@@ -269,14 +363,70 @@ export function AttendanceDevices() {
               </div>
               <div className="class-post__title">{d.name || t.attendanceDevices.unnamed}</div>
               {d.location && <div className="class-post__meta">{d.location}</div>}
+              {d.connection && (
+                <div className="class-post__meta">
+                  <Badge
+                    label={
+                      d.connection === "online"
+                        ? t.attendanceDevices.connOnline
+                        : d.connection === "stale"
+                          ? t.attendanceDevices.connStale
+                          : t.attendanceDevices.connNever
+                    }
+                    color={CONNECTION_COLOR[d.connection]}
+                  />{" "}
+                  {d.lastSeenAt && t.attendanceDevices.lastSeen.replace("{time}", bdDateTime(d.lastSeenAt))}
+                </div>
+              )}
+              {(d.pendingCommands ?? 0) > 0 && (
+                <div className="class-post__meta">{t.attendanceDevices.pendingCmds.replace("{count}", String(d.pendingCommands))}</div>
+              )}
+              {(d.failedCommands ?? 0) > 0 && (
+                <div className="alert alert--rose">
+                  {t.attendanceDevices.failedCmds.replace("{count}", String(d.failedCommands))}
+                  {d.lastError && ` — ${t.attendanceDevices.lastErrorLabel}: ${d.lastError}`}
+                </div>
+              )}
               <div className="class-post__actions">
-                <Button variant={d.active ? "outline" : "emerald"} disabled={busyId === d.id} onClick={() => toggleActive(d)}>
-                  {d.active ? t.attendanceDevices.deactivate : t.attendanceDevices.activate}
+                {canManage && (
+                  <>
+                    <Button variant="outline" onClick={() => showKioskLink(d)}>
+                      {t.attendanceDevices.kioskLink}
+                    </Button>
+                    <Button variant="rose" onClick={() => revokeKiosk(d)}>
+                      {t.attendanceDevices.kioskRevoke}
+                    </Button>
+                    <Button variant={d.active ? "outline" : "emerald"} disabled={busyId === d.id} onClick={() => toggleActive(d)}>
+                      {d.active ? t.attendanceDevices.deactivate : t.attendanceDevices.activate}
+                    </Button>
+                    <Button variant="amber" disabled={busyId === d.id} onClick={() => regenerate(d)}>
+                      {t.attendanceDevices.regenerateSecret}
+                    </Button>
+                  </>
+                )}
+                <Button variant="outline" onClick={() => toggleCommands(d)}>
+                  {openCmdId === d.id ? t.attendanceDevices.hideCommands : t.attendanceDevices.showCommands}
                 </Button>
-                <Button variant="amber" disabled={busyId === d.id} onClick={() => regenerate(d)}>
-                  {t.attendanceDevices.regenerateSecret}
-                </Button>
+                {canRetry && (d.failedCommands ?? 0) > 0 && (
+                  <Button variant="rose" disabled={busyId === d.id} onClick={() => retryFailed(d)}>
+                    {busyId === d.id ? t.attendanceDevices.retrying : t.attendanceDevices.retryFailed}
+                  </Button>
+                )}
               </div>
+              {canManage && <KioskOptions device={d} />}
+              {kiosk?.id === d.id && <div className="ds-readonly ds-readonly--mono">{kiosk.text}</div>}
+              {openCmdId === d.id && (
+                <div className="class-post__meta">
+                  {cmdError && <div className="alert alert--rose">{cmdError}</div>}
+                  {!cmdError && commands.length === 0 && <p>{t.attendanceDevices.noCommands}</p>}
+                  {commands.map((c) => (
+                    <div key={c.id}>
+                      #{c.id} · {cmdTypeLabel(c.type)} · {cmdStatusLabel(c.status)} · {bdDateTime(c.createdAt)}
+                      {c.error && ` — ${c.error}`}
+                    </div>
+                  ))}
+                </div>
+              )}
             </Card>
           ))}
       </Card>

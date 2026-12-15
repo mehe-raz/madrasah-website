@@ -1,14 +1,18 @@
 /**
- * Flushes the offline outbox (see offlineDb.ts) once the browser reports it
- * is back online, and exposes a manual trigger for a screen's "Pending
- * Sync" UI to call directly.
+ * Sends the offline outbox (see offlineDb.ts): when the browser comes back
+ * online, on login / session restore, every minute while entries wait, when
+ * the app returns to the foreground, and from the sync centre's button.
  *
- * As of Phase 4 (admission), two screens enqueue into this: attendance
- * (Phase 3, upsert-safe — a resend never conflicts) and admission (queued
- * entries get a real roll/admission number assigned server-side at sync
- * time, and may come back 409 on a duplicate — see the 4xx branch below).
+ * Which server answers are retried and which need a person: syncPolicy.ts.
  */
-import { getPendingOutboxEntries, removeOutboxEntry, updateOutboxEntryStatus } from "./offlineDb";
+import {
+  getUnsentOutboxEntries,
+  removeOutboxEntry,
+  removeSupersededEntries,
+  updateOutboxEntryStatus,
+} from "./offlineDb";
+import { getOfflineOwner } from "./offlineSession";
+import { bodyToSend, classifyResponse, skippedCount } from "./syncPolicy";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -22,49 +26,78 @@ export interface FlushResult {
   failed: number;
 }
 
-export async function flushOutbox(): Promise<FlushResult> {
-  const entries = await getPendingOutboxEntries();
+const SEND_TIMEOUT_MS = 60_000;
+const RETRY_EVERY_MS = 60_000;
+
+let running: Promise<FlushResult> | null = null;
+
+/** One run at a time, also across tabs, so an entry is never sent twice at once. */
+export function flushOutbox(): Promise<FlushResult> {
+  if (!running) {
+    const run = async (): Promise<FlushResult> =>
+      navigator.locks ? await navigator.locks.request("madrasah-outbox", sendAll) : await sendAll();
+    running = run().finally(() => {
+      running = null;
+    });
+  }
+  return running;
+}
+
+async function sendAll(): Promise<FlushResult> {
+  // Nobody logged in (or session not restored yet): sending now would just
+  // 401 — and must never run as someone else.
+  const owner = getOfflineOwner();
   let synced = 0;
   let failed = 0;
+  if (!owner) return { synced, failed };
+  const entries = await getUnsentOutboxEntries();
 
   for (const entry of entries) {
+    if (getOfflineOwner() !== owner) break; // logged out during the run
     await updateOutboxEntryStatus(entry.clientRequestId, "syncing");
     try {
       const csrfToken = readCsrfToken();
       const res = await fetch(`${API}${entry.path}`, {
         method: entry.method,
         credentials: "include",
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
         headers: {
           "Content-Type": "application/json",
           ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
           "X-Client-Request-Id": entry.clientRequestId,
         },
-        body: entry.body != null ? JSON.stringify(entry.body) : undefined,
+        body: entry.body != null ? JSON.stringify(bodyToSend(entry.path, entry.body, entry.createdAt)) : undefined,
       });
-      if (res.ok) {
-        await removeOutboxEntry(entry.clientRequestId);
-        synced += 1;
-      } else if (res.status >= 400 && res.status < 500) {
-        // A 4xx here is a definitive answer from the server (validation
-        // failure, duplicate admission number, etc) — retrying the exact
-        // same payload would just fail identically. Phase 4: rather than
-        // treating 409 as silently "resolved" (the old behavior), keep the
-        // entry as "failed" with the server's message so a screen's own
-        // "sync issues" panel can surface it for manual review — see
-        // modules/Students.tsx, which lists these next to the pending
-        // (still-queued) admissions.
-        const body = await res.json().catch(() => ({}) as { error?: string });
-        await updateOutboxEntryStatus(entry.clientRequestId, "failed", body.error || `HTTP ${res.status}`);
+      const body: unknown = await res.json().catch(() => ({}));
+      const message = (body as { error?: string }).error || `HTTP ${res.status}`;
+      const outcome = classifyResponse(res.status, message);
+      const skipped = outcome === "synced" ? skippedCount(body) : 0;
+      if (skipped > 0) {
+        // Accepted, but not everyone was saved: a person has to see that.
         failed += 1;
-      } else {
-        await updateOutboxEntryStatus(entry.clientRequestId, "failed", `HTTP ${res.status}`);
-        failed += 1;
+        await updateOutboxEntryStatus(entry.clientRequestId, "failed", `${skipped} জন শিক্ষার্থীর নম্বর সেভ হয়নি`, res.status);
+        continue;
       }
+      if (outcome === "synced") {
+        await removeOutboxEntry(entry.clientRequestId);
+        await removeSupersededEntries(entry.path, entry.body, entry.createdAt);
+        synced += 1;
+        continue;
+      }
+      failed += 1;
+      await updateOutboxEntryStatus(
+        entry.clientRequestId,
+        outcome === "failed" ? "failed" : "pending",
+        message,
+        res.status
+      );
+      if (outcome === "stop") break;
     } catch (e) {
-      // Still offline, or the connection dropped mid-request — leave it
-      // "pending" (not "failed") so the next flush retries it automatically.
+      // No connection (or timed out): keep it "pending" and stop — the rest
+      // would fail the same way, and order must be preserved.
       await updateOutboxEntryStatus(entry.clientRequestId, "pending", e instanceof Error ? e.message : String(e));
       failed += 1;
+      break;
     }
   }
 
@@ -77,7 +110,13 @@ let initialized = false;
 export function initOfflineSync(): void {
   if (initialized || typeof window === "undefined") return;
   initialized = true;
-  window.addEventListener("online", () => {
+  const tryFlush = () => {
+    if (!navigator.onLine) return;
     flushOutbox().catch((e) => console.warn("Outbox flush failed:", e));
+  };
+  window.addEventListener("online", tryFlush);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") tryFlush();
   });
+  window.setInterval(tryFlush, RETRY_EVERY_MS);
 }

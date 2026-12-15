@@ -116,7 +116,13 @@ const GROUPS: NavGroupDef[] = [
       { id: "attendanceDevices", path: "/attendance-devices", icon: "fingerprint", permission: "attendance", labelKey: "attendanceDevices" },
       // docs/CCTV_INTEGRATION_PLAN.md, Phase 6 — camera bridge + camera CRUD
       { id: "cameras", path: "/cameras", icon: "camera", permission: "cameras", labelKey: "cameras" },
+      // docs/GATE_ACCESS_PLAN.md, ভাগ ১ — gate time windows / holidays / per-person rules
+      { id: "gate", path: "/gate", icon: "gate", permission: "gate", labelKey: "gate" },
       { id: "auditLogs", path: "/audit-logs", icon: "auditLogs", permission: "settings", labelKey: "auditLogs", feature: "auditLogs", auditLogsCheck: true },
+      // docs/COMPANY_BACKUP_PLAN.md, ধাপ ৪-খ — মোছা তথ্য ৩০ দিন ফেরানো (Admin + Super Admin)
+      { id: "recycleBin", path: "/recycle-bin", icon: "recycleBin", permission: "settings", labelKey: "recycleBin" },
+      // ধাপ ৩-৩ — প্ল্যাটফর্ম সুপার অ্যাডমিনকে বার্তা (Admin + Super Admin)
+      { id: "support", path: "/support", icon: "support", permission: "settings", labelKey: "support" },
     ],
   },
 ];

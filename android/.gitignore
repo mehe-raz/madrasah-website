@@ -1,0 +1,13 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+# সাইনিং — কখনো কমিট করবেন না
+keystore.properties
+*.jks
+*.keystore

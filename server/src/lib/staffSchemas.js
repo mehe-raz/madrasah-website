@@ -46,6 +46,8 @@ const staffUpdateSchema = z.object({
   fingerprintId: z.string().trim().max(120).optional(),
   cardUid: z.string().trim().max(120).optional(),
   shiftId: z.coerce.number().int().positive().optional().nullable(),
+  // Offline edits only: the values the phone saw (see lib/editConflict.js).
+  _base: z.record(z.string(), z.unknown()).optional(),
 });
 
 module.exports = { staffCreateSchema, staffUpdateSchema, STAFF_STATUSES };

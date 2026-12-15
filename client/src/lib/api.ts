@@ -2,6 +2,7 @@ import type {
   AdmissionApplication,
   AdmissionApplicationInput,
   AttendanceDevice,
+  DeviceCommandRow,
   AttendanceDeviceCreateResponse,
   AttendanceDeviceLatestScanResponse,
   AttendanceDeviceProtocol,
@@ -11,6 +12,7 @@ import type {
   AuditLogMeta,
   AuthUser,
   BackupConfig,
+  BackupStatus,
   BangladeshLocationsData,
   ClassOption,
   ClassPost,
@@ -19,6 +21,7 @@ import type {
   DeleteRequest,
   Expense,
   GoogleDriveFile,
+  GoogleDriveSlot,
   GoogleDriveStatus,
   GuardianAttendanceResponse,
   GuardianChild,
@@ -34,6 +37,12 @@ import type {
   PaginatedResult,
   Payment,
   PrayerTimesData,
+  RecycleBinEntityType,
+  RecycleBinList,
+  RecycleBinRestoreResult,
+  SupportCategory,
+  SupportThread,
+  SupportThreadDetail,
   PublicResult,
   PublicSettings,
   ResultStudentOption,
@@ -44,6 +53,13 @@ import type {
   Settings,
   Shift,
   ClassShiftAssignment,
+  GateAccessRow,
+  GateLeavePass,
+  GateMode,
+  GateRules,
+  GateSchedule,
+  GateState,
+  GateStatus,
   SiteContent,
   Staff,
   StaffAttendanceResponse,
@@ -65,7 +81,10 @@ import type {
   CameraEvent,
 } from "../types";
 import { cacheGetResponse, getCachedGetResponse } from "./offlineCache";
-import { enqueueOutboxEntry } from "./offlineDb";
+import { enqueueOutboxEntry, findPendingEdit, removeOutboxEntry, removeSupersededEntries } from "./offlineDb";
+import { noteStaleRead } from "./staleData";
+import { todayInDhaka } from "./dhakaDate";
+import { PARA_PATH, diffForEdit, isEditRequest, mergeEditBodies } from "./syncPolicy";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -137,7 +156,11 @@ async function request<T>(path: string, options?: RequestInit & { clientRequestI
     // by stale data (see the res.ok check below, which does not fall back).
     if (!isMutation) {
       const cached = await getCachedGetResponse<T>(path);
-      if (cached) return cached.value;
+      if (cached) {
+        // So the status bar can say how old what is on screen is.
+        noteStaleRead(path, cached.cachedAt);
+        return cached.value;
+      }
     }
     throw new NetworkError(networkError);
   }
@@ -192,22 +215,61 @@ export interface QueuedResult<T> {
 // is prepared.
 const OFFLINE_QUEUE_ENABLED = import.meta.env.VITE_OFFLINE_QUEUE_ENABLED !== "false";
 
-async function requestOrQueue<T>(path: string, method: string, body: unknown): Promise<QueuedResult<T>> {
+// queuedBody: what to store if there is no connection, when it must say more
+// than the live request (e.g. the day an expense was entered).
+async function requestOrQueue<T>(
+  path: string,
+  method: string,
+  body: unknown,
+  queuedBody: unknown = body
+): Promise<QueuedResult<T>> {
   const clientRequestId = generateClientRequestId();
+  const startedAt = new Date().toISOString();
   try {
     const data = await request<T>(path, {
       method,
       body: JSON.stringify(body),
       clientRequestId,
     });
+    // A sheet saved live replaces any older queued copy of it.
+    await removeSupersededEntries(path, body, startedAt).catch(() => {});
     return { data, queued: false };
   } catch (e) {
     if (!(e instanceof NetworkError)) throw e;
     if (!OFFLINE_QUEUE_ENABLED) throw e;
-    await enqueueOutboxEntry({ clientRequestId, path, method, body });
+    let stored = queuedBody;
+    if (isEditRequest(path, method)) {
+      // A second offline edit of the same record joins the unsent first one.
+      const earlier = await findPendingEdit(path, method).catch(() => undefined);
+      if (earlier) {
+        stored = mergeEditBodies(earlier.body, queuedBody);
+        await removeOutboxEntry(earlier.clientRequestId);
+      }
+    }
+    await enqueueOutboxEntry({ clientRequestId, path, method, body: stored });
+    // Only the latest para count matters; drop the taps before it.
+    if (PARA_PATH.test(path)) await removeSupersededEntries(path, queuedBody, startedAt).catch(() => {});
     return { data: null, queued: true };
   }
 }
+
+type StaffCreateBody = { name: string; phone?: string; designation: string; class?: string; joiningDate?: string; note?: string; userId?: number | null; fingerprintId?: string; cardUid?: string; shiftId?: number | null };
+type StaffUpdateBody = Partial<{ name: string; phone: string; designation: string; class: string; joiningDate: string; note: string; userId: number | null; status: "Active" | "Inactive"; fingerprintId: string; cardUid: string; shiftId: number | null }>;
+type ClassPostBody = {
+    type: ClassPost["type"];
+    class: string;
+    title: string;
+    body?: string;
+    // Multi-target audience (ad-hoc, docs/CURRENT_TASK.md) — Admin/Super
+    // Admin only; ClassPosts.tsx only ever sends these when the signed-in
+    // user can access the extended checkbox picker (see canAccess(role,
+    // "website"/"websiteNotices") there). Server re-enforces this — see
+    // routes/assignments.js's `req.teacherClasses` branch.
+    targetClasses?: string[];
+    allClasses?: boolean;
+    publicSite?: boolean;
+    guardianStudentIds?: number[];
+  };
 
 export const api = {
   health: () => request<{ ok: boolean }>("/health"),
@@ -310,6 +372,22 @@ export const api = {
   updateStudent: (id: number, body: Partial<Student>) =>
     request<Student>(`/students/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
+  // Offline step 4: a student edit that can wait for a connection. Online it
+  // sends the whole form as before. Offline it queues only the changed fields
+  // plus their old values (`_base`), so the server can refuse the edit if
+  // someone else changed the same field meanwhile (server/src/lib/editConflict.js).
+  // shown = what the form displayed for the untouched record, original = the
+  // record as loaded.
+  updateStudentOrQueue: (
+    id: number,
+    body: Partial<Student>,
+    shown: Record<string, unknown>,
+    original: Record<string, unknown>
+  ) => {
+    const { changes, base } = diffForEdit(shown, body as Record<string, unknown>, original);
+    return requestOrQueue<Student>(`/students/${id}`, "PATCH", body, { ...changes, _base: base });
+  },
+
   uploadStudentDocuments: (id: number, documents: NonNullable<Student["documents"]>) =>
     request<Student>(`/students/${id}/documents`, { method: "PATCH", body: JSON.stringify({ documents }) }),
 
@@ -400,6 +478,9 @@ export const api = {
   createPaymentOrQueue: (body: { studentId: number; amount: number; method: string }) =>
     requestOrQueue<Payment>("/payments", "POST", body),
 
+  getMonthlyFee: () => request<{ enabled: boolean; startMonth: string }>("/payments/monthly-fee"),
+  saveMonthlyFee: (body: { enabled: boolean; startMonth: string }) =>
+    request<{ enabled: boolean; startMonth: string }>("/payments/monthly-fee", { method: "PUT", body: JSON.stringify(body) }),
   getFlaggedPayments: () => request<Payment[]>("/payments/flagged"),
 
   // Manual/on-demand fee-due-reminder (BUSINESS_READINESS_ROADMAP.md Phase
@@ -460,6 +541,11 @@ export const api = {
     studentId?: number;
     date?: string;
   }) => request<IncomeEntry>("/income", { method: "POST", body: JSON.stringify(body) }),
+
+  // Offline: queued. Not for "Student Fee" — that is createPaymentOrQueue, which
+  // can flag a double collection for review.
+  createIncomeOrQueue: (body: { category: string; amount: number; note?: string; method?: string; date: string }) =>
+    requestOrQueue<IncomeEntry>("/income", "POST", body),
 
   updateIncome: (id: number, body: Partial<IncomeEntry>) =>
     request<IncomeEntry>(`/income/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
@@ -523,6 +609,9 @@ export const api = {
   createExpense: (body: { cat: string; amount: number; note?: string }) =>
     request<Expense>("/expenses", { method: "POST", body: JSON.stringify(body) }),
 
+  createExpenseOrQueue: (body: { cat: string; amount: number; note?: string }) =>
+    requestOrQueue<Expense>("/expenses", "POST", body, { ...body, date: todayInDhaka() }),
+
   deleteExpense: (id: number) =>
     request<{ ok: boolean; pendingApproval?: boolean; request?: DeleteRequest }>(`/expenses/${id}`, { method: "DELETE" }),
 
@@ -547,6 +636,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ sabaq }),
     }),
+
+  updateParaOrQueue: (studentId: number, para: number) =>
+    requestOrQueue<Student>(`/hifz/${studentId}/para`, "PATCH", { para }),
+
+  saveSabaqOrQueue: (studentId: number, sabaq: string) =>
+    requestOrQueue<unknown>(`/hifz/${studentId}/sabaq`, "POST", { sabaq }, { sabaq, date: todayInDhaka() }),
 
   // Management: minimal student lookup (id/name/roll/class only) for the
   // marks-entry screen. Gated by the "results" permission, not "students",
@@ -592,6 +687,16 @@ export const api = {
     entries: { studentId: number; marks: number }[];
   }) => request<ResultSubjectBatchResponse>("/results/subject-batch", { method: "POST", body: JSON.stringify(body) }),
 
+  // Offline: queued. The server merges by subject, so a resend is harmless.
+  saveResultSubjectBatchOrQueue: (body: {
+    class: string;
+    examName: string;
+    year: string;
+    subjectName: string;
+    fullMarks: number;
+    entries: { studentId: number; marks: number }[];
+  }) => requestOrQueue<ResultSubjectBatchResponse>("/results/subject-batch", "POST", body),
+
   setResultPublished: (id: number, published: boolean) =>
     request<StudentResult>(`/results/${id}/publish`, { method: "PATCH", body: JSON.stringify({ published }) }),
 
@@ -620,21 +725,12 @@ export const api = {
     return request<ClassPost[]>(`/assignments${qs ? `?${qs}` : ""}`);
   },
 
-  createClassPost: (body: {
-    type: ClassPost["type"];
-    class: string;
-    title: string;
-    body?: string;
-    // Multi-target audience (ad-hoc, docs/CURRENT_TASK.md) — Admin/Super
-    // Admin only; ClassPosts.tsx only ever sends these when the signed-in
-    // user can access the extended checkbox picker (see canAccess(role,
-    // "website"/"websiteNotices") there). Server re-enforces this — see
-    // routes/assignments.js's `req.teacherClasses` branch.
-    targetClasses?: string[];
-    allClasses?: boolean;
-    publicSite?: boolean;
-    guardianStudentIds?: number[];
-  }) => request<ClassPost>("/assignments", { method: "POST", body: JSON.stringify(body) }),
+  createClassPost: (body: ClassPostBody) => request<ClassPost>("/assignments", { method: "POST", body: JSON.stringify(body) }),
+
+  // Offline step 4: a notice / homework written without a connection is kept
+  // on the phone and posted when the connection returns.
+  createClassPostOrQueue: (body: ClassPostBody) =>
+    requestOrQueue<ClassPost>("/assignments", "POST", body),
 
   deleteClassPost: (id: number) => request<{ ok: boolean }>(`/assignments/${id}`, { method: "DELETE" }),
 
@@ -914,12 +1010,25 @@ export const api = {
     return request<Staff[]>(`/staff${q ? `?${q}` : ""}`);
   },
 
-  createStaff: (body: { name: string; phone?: string; designation: string; class?: string; joiningDate?: string; note?: string; userId?: number | null; fingerprintId?: string; cardUid?: string; shiftId?: number | null }) =>
+  createStaff: (body: StaffCreateBody) =>
     request<Staff>("/staff", { method: "POST", body: JSON.stringify(body) }),
+
+  // Offline step 4: add / edit staff that can wait for a connection (same
+  // rules as updateStudentOrQueue above).
+  createStaffOrQueue: (body: StaffCreateBody) => requestOrQueue<Staff>("/staff", "POST", body),
+
+  updateStaffOrQueue: (
+    id: number,
+    body: StaffUpdateBody,
+    original: Record<string, unknown>
+  ) => {
+    const { changes, base } = diffForEdit(original, body as Record<string, unknown>, original);
+    return requestOrQueue<Staff>(`/staff/${id}`, "PATCH", body, { ...changes, _base: base });
+  },
 
   updateStaff: (
     id: number,
-    body: Partial<{ name: string; phone: string; designation: string; class: string; joiningDate: string; note: string; userId: number | null; status: "Active" | "Inactive"; fingerprintId: string; cardUid: string; shiftId: number | null }>
+    body: StaffUpdateBody
   ) => request<Staff>(`/staff/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
   downloadBackup: async () => {
@@ -940,6 +1049,8 @@ export const api = {
   },
 
   getBackupConfig: () => request<BackupConfig>("/backup/config"),
+
+  getBackupStatus: () => request<BackupStatus>("/backup/status"),
 
   saveBackupConfig: (body: BackupConfig) =>
     request<BackupConfig>("/backup/config", { method: "PUT", body: JSON.stringify(body) }),
@@ -964,9 +1075,9 @@ export const api = {
     return (await res.json()) as { exportedAt: string | null; backupCounts: Record<string, number>; currentCounts: Record<string, number> };
   },
 
-  previewGoogleDriveBackup: (fileId: string) =>
+  previewGoogleDriveBackup: (fileId: string, slot: GoogleDriveSlot = "primary") =>
     request<{ exportedAt: string | null; backupCounts: Record<string, number>; currentCounts: Record<string, number> }>(
-      `/backup/google/preview/${fileId}`
+      `/backup/google/preview/${fileId}?slot=${slot}`
     ),
 
   // `selectedTables`, when given, restricts the restore to just those
@@ -991,16 +1102,24 @@ export const api = {
     return (await res.json()) as { ok: boolean; message: string; report?: { selfAccountRestored?: boolean; googleDriveAuthStripped?: boolean; tables?: string[] } };
   },
 
-  getGoogleDriveStatus: () => request<GoogleDriveStatus>("/backup/google/status"),
+  getGoogleDriveStatus: (slot: GoogleDriveSlot = "primary") =>
+    request<GoogleDriveStatus>(`/backup/google/status?slot=${slot}`),
 
-  getGoogleDriveAuthUrl: () => request<{ url: string }>("/backup/google/auth-url"),
+  // Both Google accounts at once.
+  getGoogleDriveAccounts: () =>
+    request<{ primary: GoogleDriveStatus; secondary: GoogleDriveStatus }>("/backup/google/accounts"),
 
-  disconnectGoogleDrive: () => request<GoogleDriveStatus>("/backup/google/disconnect", { method: "POST" }),
+  getGoogleDriveAuthUrl: (slot: GoogleDriveSlot = "primary") =>
+    request<{ url: string }>(`/backup/google/auth-url?slot=${slot}`),
 
-  listGoogleDriveFiles: () => request<GoogleDriveFile[]>("/backup/google/files"),
+  disconnectGoogleDrive: (slot: GoogleDriveSlot = "primary") =>
+    request<GoogleDriveStatus>(`/backup/google/disconnect?slot=${slot}`, { method: "POST" }),
 
-  restoreFromGoogleDrive: (fileId: string, selectedTables?: string[]) => {
-    const qs = selectedTables?.length ? `?tables=${encodeURIComponent(selectedTables.join(","))}` : "";
+  listGoogleDriveFiles: (slot: GoogleDriveSlot = "primary") =>
+    request<GoogleDriveFile[]>(`/backup/google/files?slot=${slot}`),
+
+  restoreFromGoogleDrive: (fileId: string, selectedTables?: string[], slot: GoogleDriveSlot = "primary") => {
+    const qs = `?slot=${slot}${selectedTables?.length ? `&tables=${encodeURIComponent(selectedTables.join(","))}` : ""}`;
     return request<{ ok: boolean; message: string; report?: { selfAccountRestored?: boolean; googleDriveAuthStripped?: boolean; tables?: string[] } }>(
       `/backup/google/restore/${fileId}${qs}`,
       { method: "POST" }
@@ -1164,8 +1283,10 @@ export const api = {
   // since a kiosk tablet never has an auth cookie to send.
   // -------------------------------------------------------------------------
   device: {
-    getLatestPunch: (deviceId: string) =>
-      request<KioskLatestPunchResponse>(`/device/latest-punch/${deviceId}`),
+    pairKiosk: (deviceId: string, key: string) =>
+      request<{ token: string }>(`/device/kiosk-pair/${deviceId}`, { method: "POST", headers: { "X-Kiosk-Key": key } }),
+    getLatestPunch: (deviceId: string, token: string) =>
+      request<KioskLatestPunchResponse>(`/device/latest-punch/${deviceId}`, { headers: { "X-Kiosk-Token": token } }),
   },
 
   // -------------------------------------------------------------------------
@@ -1189,6 +1310,14 @@ export const api = {
     // docs/ATTENDANCE_DEVICE_SELFSERVICE_PLAN.md, Phase 2C — polled by
     // ScanEnrollModal (components/ScanEnrollModal.tsx) every ~2s while its
     // modal is open, same 2s cadence as the kiosk's public polling.
+    // docs/GATE_ACCESS_PLAN.md, ভাগ ৫ — machine command queue per device.
+    kioskLink: (id: number) => request<{ path: string }>(`/attendance-devices/${id}/kiosk-link`, { method: "POST" }),
+    kioskRevoke: (id: number) => request<{ ok: boolean }>(`/attendance-devices/${id}/kiosk-revoke`, { method: "POST" }),
+    kioskOptions: (id: number, body: { hideMeta: boolean; from: string; to: string }) =>
+      request<{ ok: boolean }>(`/attendance-devices/${id}/kiosk-options`, { method: "PUT", body: JSON.stringify(body) }),
+    listCommands: (id: number) => request<DeviceCommandRow[]>(`/attendance-devices/${id}/commands`),
+    retryFailedCommands: (id: number) =>
+      request<{ ok: boolean; retried: number }>(`/attendance-devices/${id}/commands/retry`, { method: "POST" }),
     getLatestScan: (id: number) =>
       request<AttendanceDeviceLatestScanResponse>(`/attendance-devices/${id}/latest-scan`),
   },
@@ -1205,6 +1334,35 @@ export const api = {
       request<Shift>("/shifts", { method: "POST", body: JSON.stringify(body) }),
     update: (id: number, body: Partial<{ name: string; nameEn: string; startTime: string; endTime: string; graceMinutes: number; active: boolean }>) =>
       request<Shift>(`/shifts/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  },
+
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ১ — gate rule book (routes/gate.js).
+  gate: {
+    rules: () => request<GateRules>("/gate/rules"),
+    saveSchedule: (schedule: GateSchedule) =>
+      request<GateSchedule>("/gate/schedule", { method: "PUT", body: JSON.stringify(schedule) }),
+    saveStaffDefault: (mode: "always" | "scheduled") =>
+      request<{ staffDefault: "always" | "scheduled" }>("/gate/staff-default", { method: "PUT", body: JSON.stringify({ mode }) }),
+    // ভাগ ২ — গেট চালু/বন্ধ
+    status: () => request<GateStatus>("/gate/status"),
+    open: (autoCloseAt: string | null) =>
+      request<{ state: GateState; isOpen: boolean }>("/gate/open", { method: "POST", body: JSON.stringify({ autoCloseAt }) }),
+    close: () => request<{ state: GateState; isOpen: boolean }>("/gate/close", { method: "POST", body: JSON.stringify({}) }),
+    listAccess: () => request<GateAccessRow[]>("/gate/access"),
+    setAccess: (body: { personType: "student" | "staff"; personId: number; mode: GateMode | "default" }) =>
+      request<{ personType: string; personId: number; mode: string; name: string }>("/gate/access", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+  },
+
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ৩ — leave passes (routes/gatePasses.js).
+  gatePasses: {
+    list: (status: "active" | "expired" | "used" | "cancelled" | "all" = "active") =>
+      request<GateLeavePass[]>(`/gate-passes?status=${status}`),
+    create: (body: { studentId: number; minutes?: number; reason?: string }) =>
+      request<GateLeavePass>("/gate-passes", { method: "POST", body: JSON.stringify(body) }),
+    cancel: (id: number) => request<{ ok: boolean; id: number; status: string }>(`/gate-passes/${id}`, { method: "DELETE" }),
   },
 
   classShifts: {
@@ -1357,5 +1515,27 @@ export const api = {
     },
     acknowledgeEvent: (id: number) =>
       request<CameraEvent>(`/cameras/events/${id}/acknowledge`, { method: "PATCH" }),
+  },
+
+  // প্ল্যাটফর্ম সুপার অ্যাডমিনকে বার্তা (docs/COMPANY_BACKUP_PLAN.md, ধাপ ৩-৩):
+  // প্রতিষ্ঠানের Admin/Super Admin সমস্যা জানায়, উত্তর এখানেই পড়ে।
+  support: {
+    status: () => request<{ enabled: boolean }>("/support/status"),
+    list: () => request<{ items: SupportThread[]; unread: number }>("/support/threads"),
+    get: (id: number) => request<SupportThreadDetail>(`/support/threads/${id}`),
+    create: (data: { subject: string; category: SupportCategory; body: string }) =>
+      request<SupportThreadDetail>("/support/threads", { method: "POST", body: JSON.stringify(data) }),
+    send: (id: number, body: string) =>
+      request<SupportThreadDetail>(`/support/threads/${id}/messages`, { method: "POST", body: JSON.stringify({ body }) }),
+    close: (id: number) => request<SupportThreadDetail>(`/support/threads/${id}/close`, { method: "POST" }),
+  },
+
+  // রিসাইকেল বিন (docs/COMPANY_BACKUP_PLAN.md, ধাপ ৪-খ): মোছা আইটেম ৩০ দিন ফেরানো যায়।
+  recycleBin: {
+    list: (type?: RecycleBinEntityType) =>
+      request<RecycleBinList>(`/recycle-bin${type ? `?type=${encodeURIComponent(type)}` : ""}`),
+    restore: (id: number) => request<RecycleBinRestoreResult>(`/recycle-bin/${id}/restore`, { method: "POST" }),
+    // Super Admin only (server enforces it too).
+    purge: (id: number) => request<{ ok: boolean }>(`/recycle-bin/${id}`, { method: "DELETE" }),
   },
 };

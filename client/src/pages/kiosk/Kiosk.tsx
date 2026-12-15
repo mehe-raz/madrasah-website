@@ -22,6 +22,7 @@ import { usePublicSite } from "../../hooks/usePublicSite";
 import { api } from "../../lib/api";
 import { classTreeLabel } from "../../lib/classTree";
 import { cloudinaryResize } from "../../lib/cloudinaryImage";
+import { getKioskToken } from "../../lib/kioskToken";
 import type { ClassTreeNode, KioskPunch } from "../../types";
 
 const POLL_INTERVAL_MS = 2000;
@@ -83,7 +84,7 @@ export function Kiosk() {
 
     async function poll() {
       try {
-        const data = await api.device.getLatestPunch(deviceId!);
+        const data = await api.device.getLatestPunch(deviceId!, await getKioskToken(deviceId!));
         if (cancelled) return;
         setDeviceMissing(false);
         if (data.punch && data.punch.punchAt !== lastPunchAtRef.current) {
@@ -117,7 +118,7 @@ export function Kiosk() {
     return (
       <div className="kiosk kiosk--error">
         <p className="kiosk__error-title">এই স্ক্রিনটি কোনো হাজিরা-ডিভাইসের সাথে যুক্ত নেই</p>
-        <p className="kiosk__error-desc">সেটিংস থেকে ডিভাইস আইডি যাচাই করুন।</p>
+        <p className="kiosk__error-desc">হাজিরা-ডিভাইস পাতা থেকে কিওস্ক লিংকটি আবার কপি করে খুলুন।</p>
       </div>
     );
   }
@@ -139,7 +140,7 @@ export function Kiosk() {
               )}
               <p className="kiosk__name">{punch.student.name}</p>
               <p className="kiosk__meta">
-                {[classTreeLabel(classTree, punch.student.class), punch.student.section].filter(Boolean).join(" - ")} · রোল {punch.student.roll}
+                {[classTreeLabel(classTree, punch.student.class), punch.student.section].filter(Boolean).join(" - ")}{punch.student.roll ? ` · রোল ${punch.student.roll}` : ""}
               </p>
               <p className="kiosk__punch-time">{formatPunchTime(punch.punchAt)}-এ প্রবেশ করেছে</p>
               {/* docs/SHIFT_SCHEDULE_PLAN.md, Phase 7 (kiosk, optional) —

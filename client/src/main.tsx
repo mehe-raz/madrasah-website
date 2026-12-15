@@ -4,6 +4,7 @@ import App from "./App";
 import { AppSettingsProvider } from "./context/AppSettingsContext";
 import { PublicSiteProvider } from "./context/PublicSiteContext";
 import { initOfflineSync } from "./lib/offlineSync";
+import { registerServiceWorker } from "./lib/swUpdate";
 import "./index.css";
 
 initOfflineSync();
@@ -18,11 +19,7 @@ if (cached) {
   }
 }
 
-if ("serviceWorker" in navigator && import.meta.env.PROD) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
-  });
-}
+registerServiceWorker();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

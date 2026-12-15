@@ -8,6 +8,7 @@
     "build": "tsc -b --noEmit && vite build",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",
+    "test:offline": "node --test \"tests/offline/*.test.ts\"",
     "preview": "vite preview"
   },
   "dependencies": {

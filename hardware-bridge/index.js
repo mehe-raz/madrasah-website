@@ -37,6 +37,7 @@
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
+const { createPunchQueue } = require("./punchQueue");
 
 // ---------------------------------------------------------------------------
 // Phase 3B — when this runs as a packaged .exe (via `pkg`), __dirname points
@@ -148,7 +149,7 @@ function logRequest(label, req) {
 // unmatched record shouldn't stop the rest of a batch (a device can push
 // several ATTLOG lines in one POST) or crash the bridge process, which
 // needs to stay up 24/7 next to the device.
-async function forwardPunch(identifier) {
+async function forwardPunch({ identifier, punchedAt }) {
   try {
     const res = await fetch(`${API_BASE}/device/punch`, {
       method: "POST",
@@ -158,6 +159,7 @@ async function forwardPunch(identifier) {
         secretKey: DEVICE_SECRET,
         identifier,
         identifierType: IDENTIFIER_TYPE,
+        punchedAt,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -166,10 +168,18 @@ async function forwardPunch(identifier) {
     } else {
       console.log(`[bridge] punch forwarded for identifier="${identifier}": ${data.student?.name ?? "matched"}`);
     }
+    // false = keep in the queue and try again (server down or busy).
+    return res.status < 500 && res.status !== 429;
   } catch (err) {
     console.error(`[bridge] punch forward failed for identifier="${identifier}":`, err.message);
+    return false;
   }
 }
+
+// Punches are written to disk first, so an internet outage or a restart of
+// this computer does not lose them.
+const queue = createPunchQueue(path.join(BASE_DIR, "pending-punches.json"), forwardPunch);
+setInterval(() => queue.flush(), 30 * 1000);
 
 // ---------------------------------------------------------------------------
 // GET /iclock/cdata — device "check-in"/handshake. Real devices send query
@@ -214,11 +224,14 @@ app.post("/iclock/cdata", async (req, res) => {
 
   if (table === "ATTLOG" && body.trim()) {
     const lines = body.split(/\r?\n/).filter((l) => l.trim());
+    const punches = [];
     for (const line of lines) {
       const fields = line.split("\t");
       const pin = fields[0]?.trim();
-      if (pin) await forwardPunch(pin);
+      if (pin) punches.push({ identifier: pin, punchedAt: fields[1]?.trim() });
     }
+    queue.add(punches);
+    queue.flush();
     return res.type("text/plain").send(`OK: ${lines.length}`);
   }
 
@@ -286,4 +299,5 @@ async function selfCheck() {
 app.listen(PORT, () => {
   console.log(`[bridge] listening on port ${PORT}, forwarding to ${API_BASE}/device/punch as device ${DEVICE_ID}`);
   selfCheck();
+  queue.flush();
 });

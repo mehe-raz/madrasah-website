@@ -23,6 +23,7 @@ const { attachTeacherClasses } = require("../lib/teacherScope");
 const { getClassOptions } = require("../lib/classOptions");
 const { getClassTree, flattenClassTree } = require("../lib/classTree");
 const { recordAudit } = require("../lib/auditLog");
+const { deleteToBin } = require("../lib/recycleBin");
 const { validate } = require("../middleware/validate");
 const { idempotent } = require("../middleware/idempotency");
 const { classPostCreateSchema } = require("../lib/classPostSchemas");
@@ -30,7 +31,6 @@ const {
   createPost,
   listPosts,
   getPost,
-  deletePost,
   resolveGuardiansForAudience,
 } = require("../lib/classPosts");
 const { notifyGuardians } = require("../lib/guardianPush");
@@ -200,7 +200,7 @@ router.delete("/:id", async (req, res) => {
     }
   }
 
-  await deletePost(req.params.id);
+  await deleteToBin("class_post", existing.id, req.user);
   await recordAudit({
     action: "class_post.deleted",
     actor: req.user,

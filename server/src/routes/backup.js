@@ -1,10 +1,15 @@
 const express = require("express");
+const { isAllowedOrigin } = require("../lib/allowedOrigins");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+const zlib = require("zlib");
 const db = require("../db");
 const { requirePermission } = require("../middleware/rbac");
 const googleDrive = require("../lib/googleDrive");
+const companyBackup = require("../lib/companyBackup");
+const restoreTest = require("../lib/restoreTest");
+const { notifyCompanyBackupProblems } = require("../lib/backupAlert");
 const backupEncryption = require("../lib/backupEncryption");
 const { withRestoreLock, RestoreLockError } = require("../lib/restoreLock");
 const { recordBackupEvent } = require("../lib/backupAudit");
@@ -13,6 +18,14 @@ const tenantResolve = require("../middleware/tenantResolve");
 const registryDb = require("../registryDb");
 const { createNotification } = require("../lib/notifications");
 const adminPush = require("../lib/adminPush");
+const backupMirror = require("../lib/backupMirror");
+const {
+  STALE_AFTER_MS,
+  STALE_ALERT_REPEAT_MS,
+  SERVER_MANAGED_CONFIG_KEYS,
+  describeDevice,
+  evaluateBackupHealth,
+} = require("../lib/backupStatus");
 
 // Fires the moment an automatic backup genuinely fails — never for the
 // normal "no data changed, skipped Drive upload" case (see
@@ -74,6 +87,33 @@ async function alertBackupSuccess(reason) {
   }
 }
 
+// Fires when NO backup (automatic or manual) has completed for 2+ days —
+// the "backup isn't even running" case that alertBackupFailure can never
+// catch, because nothing ran to fail. Same in-app bell + push shape as the
+// two alerts above. Never throws.
+async function alertBackupStale(reason) {
+  try {
+    await createNotification({
+      type: "backup_stale",
+      title: "ব্যাকআপ চলছে না",
+      body: reason,
+      targetRoles: ["Super Admin"],
+      link: "/settings",
+    });
+  } catch (e) {
+    console.error("alertBackupStale: in-app notification write failed:", e.message);
+  }
+  try {
+    await adminPush.notifyByRole("Super Admin", {
+      title: "⚠️ ব্যাকআপ চলছে না",
+      body: reason,
+      url: "/settings",
+    });
+  } catch (e) {
+    console.error("alertBackupStale: push notification failed:", e.message);
+  }
+}
+
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
 // (Every route below additionally requires Super Admin specifically — backup
@@ -86,7 +126,14 @@ const CONFIG_KEY = "backupConfig";
 // holds the connected account's OAuth tokens. Referenced here (not imported)
 // because it's not exported there; kept as a named constant so the intent at
 // each call site below is obvious rather than a bare string literal.
-const GOOGLE_DRIVE_AUTH_KEY = "googleDriveAuth";
+const GOOGLE_DRIVE_AUTH_KEYS = Object.values(googleDrive.SLOT_KEYS); // primary + secondary account
+const DRIVE_SLOT_LABEL_BN = { primary: "প্রধান", secondary: "দ্বিতীয়" };
+// Which config fields belong to which Drive account (primary keeps the
+// original names so existing installs/config rows keep working unchanged).
+const DRIVE_SLOT_FIELDS = {
+  primary: { hash: "lastBackupHash", status: "lastDriveStatus", error: "lastDriveError" },
+  secondary: { hash: "lastBackupHash2", status: "lastDrive2Status", error: "lastDrive2Error" },
+};
 const BACKUP_FORMAT = "madrasah-pg-json";
 const BACKUP_VERSION = 2;
 const RESTORE_REQUIRED_TABLES = ["users", "students", "settings"];
@@ -94,6 +141,7 @@ const RESTORE_REQUIRED_TABLES = ["users", "students", "settings"];
 const BACKUP_TABLES = [
   "students",
   "attendance",
+  "fee_charges",
   "payments",
   "income",
   "expenses",
@@ -102,6 +150,55 @@ const BACKUP_TABLES = [
   "users",
   "password_resets",
   "delete_requests",
+  // ---- Added later: every remaining data table in server/sql/supabase_schema.sql
+  // that holds real (non-transient) data. ORDER MATTERS — restoreJsonBackup()
+  // inserts in this order and TRUNCATEs in reverse, so a table must come after
+  // every table it has a foreign key to (parents first, children last):
+  //   shifts -> staff -> staff_attendance / attendance_logs
+  //   guardian_accounts -> guardian_students / guardian_reminders -> guardian_messages
+  //   camera_bridges -> cameras
+  // New tables must keep to that rule or restore fails with an FK violation.
+  //
+  // Deliberately NOT included (transient / self-describing, safe to lose):
+  //   backup_restore_events (history of restores themselves; the restore writes
+  //     its own row after the transaction), sync_requests (offline idempotency
+  //     cache), device_commands (machine command queue — rebuilt from current
+  //     gate state, never replayed), camera_events (high-volume event log).
+  // Restoring a parent table already TRUNCATEs these via CASCADE, which is the
+  // behaviour we want for them.
+  "attendance_devices",
+  "shifts",
+  "staff",
+  "staff_attendance",
+  "attendance_logs",
+  "results",
+  "student_call_log",
+  "receipt_counters",
+  "audit_logs",
+  "admissions",
+  "notifications",
+  "notification_reads",
+  "guardian_accounts",
+  "guardian_students",
+  "teacher_class_assignments",
+  "class_shifts",
+  "class_posts",
+  "class_post_reads",
+  "guardian_reminders",
+  "guardian_messages",
+  "guardian_push_subscriptions",
+  "admin_push_subscriptions",
+  "sms_wallets",
+  "sms_transactions",
+  "institution_payment_gateways",
+  "bkash_payment_intents",
+  "own_sms_gateway",
+  "sms_contacts",
+  "sms_broadcast_logs",
+  "camera_bridges",
+  "cameras",
+  "gate_access",
+  "leave_passes",
 ];
 
 function defaultConfig() {
@@ -113,12 +210,29 @@ function defaultConfig() {
     // rotation of its own (see pruneOldBackups in lib/googleDrive.js) — left
     // unbounded, every scheduled run would just add another file forever.
     keepDriveCopies: 14,
+    // Extra long-term copies kept in Drive on top of the recent ones above:
+    // the newest backup of each of the last N months (0 = off). Lets a
+    // mistake noticed weeks later still be rolled back.
+    keepMonthlyDriveCopies: 12,
     destinations: ["", "", ""],
     lastRunAt: "",
     // Sha256 of the last backup's table contents (see computeDataHash
     // below). Lets createBackup() detect "nothing changed since last time"
     // and skip uploading a byte-for-byte duplicate to Drive.
     lastBackupHash: "",
+    lastBackupHash2: "", // same, for the second Google account
+    // Server-maintained status fields for the "ব্যাকআপ অবস্থা" card (see
+    // SERVER_MANAGED_CONFIG_KEYS in lib/backupStatus.js — PUT /config never
+    // lets the client overwrite these).
+    lastBackupSizeBytes: 0,
+    lastBackupTableCount: 0,
+    lastBackupRowCount: 0,
+    lastDriveStatus: "", // uploaded | skipped | failed | not_connected
+    lastDriveError: "",
+    lastDrive2Status: "", // second Google account: uploaded | skipped | failed | not_connected
+    lastDrive2Error: "",
+    monitoringSince: "", // first time the stale-backup check saw this institution
+    lastStaleAlertAt: "",
   };
 }
 
@@ -150,6 +264,9 @@ async function saveConfig(config) {
     intervalHours: Math.max(1, Number(config.intervalHours) || 24),
     keepLocalCopies: Math.max(1, Number(config.keepLocalCopies) || 14),
     keepDriveCopies: Math.max(1, Number(config.keepDriveCopies) || 14),
+    keepMonthlyDriveCopies: Number.isFinite(Number(config.keepMonthlyDriveCopies))
+      ? Math.min(60, Math.max(0, Math.floor(Number(config.keepMonthlyDriveCopies))))
+      : 12,
     destinations,
   };
   await db.run(
@@ -163,30 +280,9 @@ function ensureDir(dir) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
-// Mirrors index.js's isAllowedOrigin() CORS check: an explicit CLIENT_ORIGIN
-// entry, any *.vercel.app (the client's default host), or the configured
-// PLATFORM_ROOT_DOMAIN and its subdomains (tenant-a.example.com, etc). Kept
-// as a separate small copy here rather than importing from index.js to
-// avoid a circular require (index.js is what requires this router).
+// Same allow-list as the CORS check in index.js (lib/allowedOrigins.js).
 function isAllowedReturnOrigin(origin) {
-  if (!origin) return false;
-  const allowed = (process.env.CLIENT_ORIGIN || "")
-    .split(",")
-    .map((o) => o.trim())
-    .filter(Boolean);
-  if (allowed.includes(origin)) return true;
-  try {
-    const parsed = new URL(origin);
-    if (parsed.hostname.endsWith(".vercel.app")) return true;
-    const rootDomain = (process.env.PLATFORM_ROOT_DOMAIN || "").toLowerCase();
-    if (rootDomain) {
-      const host = parsed.hostname.toLowerCase();
-      if (host === rootDomain || host.endsWith(`.${rootDomain}`)) return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
+  return Boolean(origin) && isAllowedOrigin(origin);
 }
 
 function safeOriginFromUrl(url) {
@@ -428,6 +524,8 @@ async function createBackup(config = null) {
   const snapshot = await exportJsonBackup();
   const dataHash = computeDataHash(snapshot);
   fs.writeFileSync(localPath, JSON.stringify(snapshot, null, 2));
+  const backupSizeBytes = fs.statSync(localPath).size;
+  const backupRowCount = Object.values(snapshot.counts || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
 
   activeConfig.destinations
     .map((d) => String(d || "").trim())
@@ -444,26 +542,32 @@ async function createBackup(config = null) {
     .reverse();
   copies.slice(activeConfig.keepLocalCopies).forEach((f) => fs.unlinkSync(path.join(backupDir, f)));
 
-  // Same content as the last backup that actually reached Drive? Then
-  // there's nothing new to preserve there — uploading again would just be
-  // an identical file sitting next to the old one, and every scheduled run
-  // between now and the next real change would keep repeating that.
+  // Each connected Google account is handled independently: its own
+  // "nothing changed since my last upload" check, its own upload, its own
+  // retention pruning and its own failure alert — so one broken account can
+  // never block, or hide a problem in, the other.
   // (The local copy above still happens every time regardless — it's cheap,
   // already rotated by keepLocalCopies, and "Download backup" always needs
   // a fresh file to hand to the browser.)
-  const driveUploadSkipped = Boolean(dataHash && activeConfig.lastBackupHash && dataHash === activeConfig.lastBackupHash);
-  if (driveUploadSkipped) {
-    console.log(`Backup data unchanged since the last Drive upload — skipping Drive upload for ${filename} (kept locally only).`);
+  const slotResults = {}; // slot -> { status: uploaded|skipped|failed|not_connected, error }
+  const pendingSlots = [];
+  for (const slot of googleDrive.SLOTS) {
+    const storedHash = activeConfig[DRIVE_SLOT_FIELDS[slot].hash];
+    if (dataHash && storedHash && dataHash === storedHash) {
+      slotResults[slot] = { status: "skipped", error: "" };
+      console.log(`Backup data unchanged since the last ${slot} Drive upload — skipping Drive upload for ${filename}.`);
+    } else {
+      pendingSlots.push(slot);
+    }
   }
 
   let tempEncPath = null;
-  let driveUploadError = null;
-  if (!driveUploadSkipped) {
-    try {
-      let uploadPath = localPath;
-      let uploadFilename = filename;
-      let uploadMimeType = "application/json";
+  try {
+    let uploadPath = localPath;
+    let uploadFilename = filename;
+    let uploadMimeType = "application/json";
 
+    if (pendingSlots.length) {
       if (backupEncryption.isConfigured()) {
         tempEncPath = `${localPath}.enc`;
         backupEncryption.encryptFile(localPath, tempEncPath);
@@ -475,40 +579,70 @@ async function createBackup(config = null) {
           "BACKUP_ENCRYPTION_KEY is not set — backups uploaded to Google Drive will be plain, readable JSON."
         );
       }
-
-      const uploaded = await googleDrive.uploadBackupFile(uploadPath, uploadFilename, uploadMimeType);
-      if (uploaded) console.log(`Backup uploaded to Google Drive: ${uploadFilename}`);
-
-      // Only trim once something new actually landed — running this on a
-      // skipped upload would do nothing useful and just cost an extra
-      // Drive API round trip.
-      await googleDrive.pruneOldBackups(activeConfig.keepDriveCopies);
-    } catch (err) {
-      // Google Drive upload is best-effort, same as the local folder destinations above:
-      // a failed upload should never block the backup itself from completing.
-      console.warn("Google Drive backup upload failed:", err.message);
-      // ...but the owner still needs to know their off-site copy didn't
-      // land — this used to be silent (console.warn only), which is
-      // exactly why weeks of failed uploads could go unnoticed.
-      driveUploadError = err.message;
-      await alertBackupFailure(`Google Drive-এ ব্যাকআপ আপলোড করা যায়নি: ${err.message}`);
-    } finally {
-      if (tempEncPath && fs.existsSync(tempEncPath)) fs.unlinkSync(tempEncPath);
     }
+
+    for (const slot of pendingSlots) {
+      try {
+        const uploaded = await googleDrive.uploadBackupFile(uploadPath, uploadFilename, uploadMimeType, slot);
+        if (!uploaded) {
+          slotResults[slot] = { status: "not_connected", error: "" };
+          continue;
+        }
+        console.log(`Backup uploaded to Google Drive (${slot}): ${uploadFilename}`);
+        slotResults[slot] = { status: "uploaded", error: "" };
+        // Only trim once something new actually landed.
+        await googleDrive.pruneOldBackups(activeConfig.keepDriveCopies, activeConfig.keepMonthlyDriveCopies, slot);
+      } catch (err) {
+        // Best-effort, same as the local folder destinations above: a failed
+        // upload must never block the backup itself from completing — but the
+        // owner still needs to know THIS account's off-site copy didn't land.
+        console.warn(`Google Drive backup upload failed (${slot}):`, err.message);
+        slotResults[slot] = { status: "failed", error: err.message || String(err) };
+        await alertBackupFailure(
+          `${DRIVE_SLOT_LABEL_BN[slot]} Google অ্যাকাউন্টে ব্যাকআপ আপলোড করা যায়নি: ${err.message}`
+        );
+      }
+    }
+  } catch (err) {
+    // Encryption (shared by every pending upload) failed: nothing was sent.
+    console.warn("Preparing the Drive upload failed:", err.message);
+    for (const slot of pendingSlots) {
+      if (!slotResults[slot]) slotResults[slot] = { status: "failed", error: err.message || String(err) };
+    }
+    await alertBackupFailure(`Google Drive-এ ব্যাকআপ আপলোডের প্রস্তুতি ব্যর্থ হয়েছে: ${err.message}`);
+  } finally {
+    if (tempEncPath && fs.existsSync(tempEncPath)) fs.unlinkSync(tempEncPath);
+  }
+
+  const driveUploadSkipped = slotResults.primary?.status === "skipped";
+  const failedSlots = googleDrive.SLOTS.filter((slot) => slotResults[slot]?.status === "failed");
+  const driveUploadError = failedSlots.length
+    ? failedSlots.map((slot) => `${DRIVE_SLOT_LABEL_BN[slot]}: ${slotResults[slot].error}`).join(" | ")
+    : null;
+
+  // Per slot, "commit" today's hash only when that account really holds this
+  // data (uploaded) or already did (skipped). A failed or not-connected
+  // account keeps its old hash, so the next run retries it instead of
+  // wrongly assuming it is up to date.
+  const slotPatch = {};
+  for (const slot of googleDrive.SLOTS) {
+    const f = DRIVE_SLOT_FIELDS[slot];
+    const result = slotResults[slot] || { status: "not_connected", error: "" };
+    const committed = result.status === "uploaded" || result.status === "skipped";
+    slotPatch[f.hash] = committed && dataHash ? dataHash : activeConfig[f.hash] || "";
+    slotPatch[f.status] = result.status;
+    slotPatch[f.error] = result.error || "";
   }
 
   const saved = await saveConfig({
     ...activeConfig,
+    ...slotPatch,
     lastRunAt: new Date().toISOString(),
-    // Keep the previous hash on record if this run's upload was skipped due
-    // to a Drive error inside the try/catch above (dataHash would still be
-    // set from this run, but we only want to "commit" it once we know it's
-    // actually the hash of what's in Drive) — but a clean skip (identical
-    // data) or a clean upload should both persist today's hash so the next
-    // comparison is against this run either way.
-    lastBackupHash: dataHash || activeConfig.lastBackupHash,
+    lastBackupSizeBytes: backupSizeBytes,
+    lastBackupTableCount: BACKUP_TABLES.length,
+    lastBackupRowCount: backupRowCount,
   });
-  return { filename, localPath, format: "json", config: saved, driveUploadSkipped, driveUploadError };
+  return { filename, localPath, format: "json", config: saved, driveUploadSkipped, driveUploadError, driveSlots: slotResults };
 }
 
 // `options.selectedTables`, when given, narrows a restore down to only those
@@ -519,7 +653,7 @@ async function createBackup(config = null) {
 // self-account preservation block below for why it's needed.
 // `options.stripGoogleDriveAuth`, when true, drops the backed-up Google
 // Drive connection (its OAuth tokens live in the "settings" table under
-// GOOGLE_DRIVE_AUTH_KEY) instead of restoring it. This is set for manual
+// GOOGLE_DRIVE_AUTH_KEYS) instead of restoring it. This is set for manual
 // file-upload restores only (see performRestore's callers): someone
 // installing fresh and uploading an old .json/.enc backup should NOT end up
 // silently connected to whichever Google Drive account the ORIGINAL
@@ -540,10 +674,21 @@ async function restoreJsonBackup(data, options = {}) {
     throw new Error("No sections were selected to restore.");
   }
   const actingUser = options.actingUser || null;
-  const stripGoogleDriveAuth = Boolean(options.stripGoogleDriveAuth);
+  // keepCurrentGoogleDriveAuth (company-side restore): the institution's
+  // CURRENT Google Drive connections stay exactly as they are, whatever the
+  // backup holds — the backup's own (older, possibly expired/other-account)
+  // auth rows are dropped and today's rows are put back after the settings
+  // table is replaced. Implies stripGoogleDriveAuth.
+  const keepCurrentGoogleDriveAuth = Boolean(options.keepCurrentGoogleDriveAuth);
+  const stripGoogleDriveAuth = Boolean(options.stripGoogleDriveAuth) || keepCurrentGoogleDriveAuth;
 
   return await db.withTransaction(async (tx) => {
     const beforeCounts = await getCounts(tx, tablesToRestore);
+
+    let keptDriveAuthRows = [];
+    if (keepCurrentGoogleDriveAuth && tablesToRestore.includes("settings")) {
+      keptDriveAuthRows = await tx.all("SELECT * FROM settings WHERE key = ANY($1::text[])", [GOOGLE_DRIVE_AUTH_KEYS]);
+    }
 
     // If the "users" table is about to be wiped and replaced, capture the
     // acting Super Admin's own current row *before* the TRUNCATE below.
@@ -567,14 +712,18 @@ async function restoreJsonBackup(data, options = {}) {
     for (const table of tablesToRestore) {
       let rows = backup.tables[table] || [];
       if (table === "settings" && stripGoogleDriveAuth) {
-        const hadAuthRow = rows.some((r) => r?.key === GOOGLE_DRIVE_AUTH_KEY);
+        const hadAuthRow = rows.some((r) => GOOGLE_DRIVE_AUTH_KEYS.includes(r?.key));
         if (hadAuthRow) {
-          rows = rows.filter((r) => r?.key !== GOOGLE_DRIVE_AUTH_KEY);
+          rows = rows.filter((r) => !GOOGLE_DRIVE_AUTH_KEYS.includes(r?.key));
           googleDriveAuthStripped = true;
         }
       }
       const allowedColumns = await getTableColumns(tx, table);
       inserted[table] = await insertRowsBatched(tx, table, rows, allowedColumns);
+      if (table === "settings" && keptDriveAuthRows.length) {
+        inserted[table] += await insertRowsBatched(tx, table, keptDriveAuthRows, allowedColumns);
+        googleDriveAuthStripped = false; // nothing was lost: today's connections are back
+      }
       await resetIdentitySequence(tx, table, allowedColumns);
 
       // Add the acting user's account back in if the backup didn't already
@@ -615,6 +764,7 @@ async function restoreJsonBackup(data, options = {}) {
       tables: tablesToRestore,
       selfAccountRestored,
       googleDriveAuthStripped,
+      googleDriveAuthKept: keptDriveAuthRows.length > 0,
     };
     return report;
   });
@@ -633,11 +783,11 @@ async function getRestoreReport(buffer) {
   return { exportedAt: backup.exportedAt || null, version, format: backup.format || BACKUP_FORMAT, warnings, unsupportedTables: unsupported, backupCounts, currentCounts };
 }
 
-async function performRestore(buffer, user = null, selectedTables = null, stripGoogleDriveAuth = false) {
+async function performRestore(buffer, user = null, selectedTables = null, stripGoogleDriveAuth = false, extraOptions = {}) {
   return await withRestoreLock(async () => {
     const beforeBackup = await createBackup();
     try {
-      const report = await restoreJsonBackup(decodeBackupToJson(buffer), { selectedTables, actingUser: user, stripGoogleDriveAuth });
+      const report = await restoreJsonBackup(decodeBackupToJson(buffer), { selectedTables, actingUser: user, stripGoogleDriveAuth, keepCurrentGoogleDriveAuth: Boolean(extraOptions.keepCurrentGoogleDriveAuth) });
       await recordBackupEvent({ event: 'restore', status: 'success', user, backupVersion: report.version, backupFormat: report.format, report: { ...report, safetyBackup: beforeBackup.filename } });
       await recordAudit({
         action: "backup.restored",
@@ -674,9 +824,129 @@ router.get("/", async (req, res) => {
   }
   try {
     const { localPath, filename } = await createBackup();
+    // Download log: who, when, from which device. The server can only know a
+    // download was *started* (it can't see whether the file is still on the
+    // phone afterwards), so that is exactly what is recorded — see the
+    // "ব্যাকআপ অবস্থা" card (GET /status) which shows the latest one.
+    const device = describeDevice(req.get("user-agent"));
+    await recordBackupEvent({
+      event: "download",
+      status: "started",
+      user: req.user,
+      backupVersion: BACKUP_VERSION,
+      backupFormat: "json",
+      report: {
+        filename,
+        device,
+        ip: req.ip || "",
+        userAgent: String(req.get("user-agent") || "").slice(0, 200),
+      },
+    });
+    await recordAudit({
+      action: "backup.downloaded",
+      actor: req.user,
+      entityType: "backup",
+      entityId: 0,
+      label: `Backup downloaded: ${filename} (${device})`,
+    });
     res.download(localPath, filename);
   } catch (e) {
+    await recordBackupEvent({
+      event: "download",
+      status: "failed",
+      user: req.user,
+      backupFormat: "json",
+      error: e.message || "Backup failed",
+      report: { device: describeDevice(req.get("user-agent")), ip: req.ip || "" },
+    });
     res.status(500).json({ error: e.message || "Backup failed" });
+  }
+});
+
+// "ব্যাকআপ অবস্থা" card: one call that answers "is my backup actually
+// working?" — last successful backup (time/size/tables), Drive state, mirror
+// state, last download, and an overall green/yellow/red level with reasons.
+router.get("/status", async (req, res) => {
+  if (req.user?.role !== "Super Admin") {
+    return res.status(403).json({ error: "Only Super Admin can view backup status" });
+  }
+  try {
+    const config = await getConfig();
+    let drive = null;
+    let drive2 = null;
+    try {
+      const all = await googleDrive.getAllStatus();
+      drive = all.primary;
+      drive2 = all.secondary;
+    } catch (e) {
+      console.warn("backup status: could not load Google Drive status:", e.message);
+    }
+    const mirror = backupMirror.getMirrorStatus();
+    let lastDownload = null;
+    try {
+      const row = await db.get(
+        `SELECT "requestedByName", "createdAt", report
+         FROM backup_restore_events
+         WHERE event = 'download' AND status = 'started'
+         ORDER BY id DESC
+         LIMIT 1`
+      );
+      if (row) {
+        lastDownload = {
+          by: row.requestedByName || "",
+          at: row.createdAt,
+          device: row.report?.device || "",
+        };
+      }
+    } catch (e) {
+      console.warn("backup status: could not load last download:", e.message);
+    }
+    const health = evaluateBackupHealth({ config, drive, drive2, mirror });
+    res.json({
+      level: health.level,
+      reasons: health.reasons,
+      enabled: Boolean(config.enabled),
+      intervalHours: config.intervalHours,
+      lastBackupAt: config.lastRunAt || "",
+      lastBackupSizeBytes: Number(config.lastBackupSizeBytes) || 0,
+      lastBackupTableCount: Number(config.lastBackupTableCount) || 0,
+      lastBackupRowCount: Number(config.lastBackupRowCount) || 0,
+      lastDriveStatus: config.lastDriveStatus || "",
+      lastDriveError: config.lastDriveError || "",
+      lastDrive2Status: config.lastDrive2Status || "",
+      lastDrive2Error: config.lastDrive2Error || "",
+      keepDriveCopies: config.keepDriveCopies,
+      keepMonthlyDriveCopies: config.keepMonthlyDriveCopies,
+      drive2: drive2
+        ? {
+            configured: drive2.configured,
+            connected: drive2.connected,
+            accountEmail: drive2.accountEmail,
+            lastUploadAt: drive2.lastUploadAt,
+            lastUploadError: drive2.lastUploadError,
+          }
+        : null,
+      drive: drive
+        ? {
+            configured: drive.configured,
+            connected: drive.connected,
+            accountEmail: drive.accountEmail,
+            lastUploadAt: drive.lastUploadAt,
+            lastUploadError: drive.lastUploadError,
+          }
+        : null,
+      mirror: {
+        configured: mirror.configured,
+        failedOver: mirror.failedOver,
+        consecutiveFailures: mirror.consecutiveFailures,
+        lastFailureAt: mirror.lastFailureAt,
+        lastFailureReason: mirror.lastFailureReason,
+      },
+      lastDownload,
+      staleAfterHours: STALE_AFTER_MS / (60 * 60 * 1000),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message || "Failed to load backup status" });
   }
 });
 
@@ -691,7 +961,14 @@ router.put("/config", async (req, res) => {
   if (req.user?.role !== "Super Admin") {
     return res.status(403).json({ error: "Only Super Admin can change backup settings" });
   }
-  res.json(await saveConfig(req.body || {}));
+  // The Settings form sends back the whole config it loaded earlier. Keep the
+  // server-maintained status fields (lastRunAt, size, Drive result, stale-alert
+  // bookkeeping...) from the stored copy so saving the form can't overwrite
+  // them with stale values.
+  const existing = await getConfig();
+  const incoming = { ...(req.body || {}) };
+  for (const key of SERVER_MANAGED_CONFIG_KEYS) incoming[key] = existing[key];
+  res.json(await saveConfig(incoming));
 });
 
 router.post("/run", async (req, res) => {
@@ -727,6 +1004,9 @@ function decodeBackupToJson(buffer) {
   if (!text.trimStart().startsWith("{") && backupEncryption.isConfigured()) {
     try {
       plain = backupEncryption.decryptBuffer(buffer);
+      // Company copies (lib/companyBackup.js) are gzip-compressed before
+      // encryption; Drive copies are not. Accept both.
+      if (plain.length > 2 && plain[0] === 0x1f && plain[1] === 0x8b) plain = zlib.gunzipSync(plain);
       text = plain.toString("utf8");
     } catch {
       // Not an encrypted backup either — fall through to the JSON.parse
@@ -792,9 +1072,24 @@ router.post("/restore", express.raw({ type: ["application/octet-stream", "applic
   }
 });
 
-router.get("/google/status", async (_req, res) => {
+// Which Google account a /google/* call is about: "primary" (default, so old
+// clients keep working) or "secondary". Anything else falls back to primary.
+function slotFrom(req) {
+  return googleDrive.normalizeSlot(req.query?.slot);
+}
+
+// Both accounts at once: { primary, secondary }.
+router.get("/google/accounts", async (_req, res) => {
   try {
-    res.json(await googleDrive.getStatus());
+    res.json(await googleDrive.getAllStatus());
+  } catch (e) {
+    res.status(500).json({ error: e.message || "Failed to load Google Drive status" });
+  }
+});
+
+router.get("/google/status", async (req, res) => {
+  try {
+    res.json(await googleDrive.getStatus(slotFrom(req)));
   } catch (e) {
     res.status(500).json({ error: e.message || "Failed to load Google Drive status" });
   }
@@ -821,7 +1116,7 @@ router.get("/google/auth-url", async (req, res) => {
     // unlike the callback below — see middleware/tenantResolve.js).
     const rawOrigin = req.get("origin") || (req.get("referer") ? safeOriginFromUrl(req.get("referer")) : "");
     const returnOrigin = isAllowedReturnOrigin(rawOrigin) ? rawOrigin : "";
-    res.json({ url: googleDrive.getAuthUrl(req.user.id, returnOrigin, req.tenant?.code || "") });
+    res.json({ url: googleDrive.getAuthUrl(req.user.id, returnOrigin, req.tenant?.code || "", slotFrom(req)) });
   } catch (e) {
     res.status(500).json({ error: e.message || "Failed to start Google Drive connection" });
   }
@@ -907,9 +1202,9 @@ async function googleCallbackHandler(req, res) {
 
 router.get("/google/callback", googleCallbackHandler);
 
-router.get("/google/files", async (_req, res) => {
+router.get("/google/files", async (req, res) => {
   try {
-    res.json(await googleDrive.listBackupFiles());
+    res.json(await googleDrive.listBackupFiles(slotFrom(req)));
   } catch (e) {
     res.status(500).json({ error: e.message || "Failed to load Google Drive backups" });
   }
@@ -920,7 +1215,7 @@ router.get("/google/preview/:fileId", async (req, res) => {
     return res.status(403).json({ error: "Only Super Admin can preview a backup" });
   }
   try {
-    const buffer = await googleDrive.downloadBackupFile(req.params.fileId);
+    const buffer = await googleDrive.downloadBackupFile(req.params.fileId, slotFrom(req));
     res.json(await getRestoreReport(buffer));
   } catch (e) {
     res.status(400).json({ error: e.message || "Could not read backup file" });
@@ -932,7 +1227,7 @@ router.post("/google/restore/:fileId", async (req, res) => {
     return res.status(403).json({ error: "Only Super Admin can restore backup" });
   }
   try {
-    const buffer = await googleDrive.downloadBackupFile(req.params.fileId);
+    const buffer = await googleDrive.downloadBackupFile(req.params.fileId, slotFrom(req));
     // stripGoogleDriveAuth intentionally left at its default (false) here:
     // the admin picked this file from an already-connected Google Drive
     // account in the Drive section, so keeping that connection is the
@@ -958,7 +1253,7 @@ router.post("/google/dry-run/:fileId", async (req, res) => {
     return res.status(403).json({ error: "Only Super Admin can preview a backup" });
   }
   try {
-    const buffer = await googleDrive.downloadBackupFile(req.params.fileId);
+    const buffer = await googleDrive.downloadBackupFile(req.params.fileId, slotFrom(req));
     res.json(await getRestoreReport(buffer));
   } catch (e) {
     res.status(400).json({ error: e.message || "Could not read backup file" });
@@ -970,8 +1265,9 @@ router.post("/google/disconnect", async (req, res) => {
     return res.status(403).json({ error: "Only Super Admin can disconnect Google Drive" });
   }
   try {
-    await googleDrive.disconnect();
-    res.json(await googleDrive.getStatus());
+    const slot = slotFrom(req);
+    await googleDrive.disconnect(slot);
+    res.json(await googleDrive.getStatus(slot));
   } catch (e) {
     res.status(500).json({ error: e.message || "Failed to disconnect Google Drive" });
   }
@@ -1000,20 +1296,62 @@ router.get("/restores", async (req, res) => {
 // see runCronBackupForAllTenants below). Shared by both the setInterval
 // fallback and the /cron-run endpoint so "is it due" and "alert on failure"
 // logic lives in exactly one place.
+// "২ দিনের বেশি ব্যাকআপ না হলে সুপার অ্যাডমিনের ফোনে পুশ" — runs at the top of
+// every due-check, BEFORE the `enabled` early-return, because "automatic
+// backup switched off" is one of the ways a backup silently stops. Uses the
+// last completed backup (automatic or manual) as the reference; for an
+// institution that has never backed up, the clock starts the first time this
+// check sees it (monitoringSince), so a brand-new institution isn't alerted
+// instantly. Repeats at most once a day until a backup completes. Returns the
+// (possibly updated) config so the caller never writes back a stale copy.
+async function checkBackupStaleness(config) {
+  const nowMs = Date.now();
+  let referenceMs = config.lastRunAt ? Date.parse(config.lastRunAt) : NaN;
+  if (!Number.isFinite(referenceMs)) {
+    if (!config.monitoringSince) {
+      return await saveConfig({ ...config, monitoringSince: new Date(nowMs).toISOString() });
+    }
+    referenceMs = Date.parse(config.monitoringSince);
+  }
+  if (!Number.isFinite(referenceMs) || nowMs - referenceMs < STALE_AFTER_MS) return config;
+
+  const lastAlertMs = config.lastStaleAlertAt ? Date.parse(config.lastStaleAlertAt) : NaN;
+  if (Number.isFinite(lastAlertMs) && nowMs - lastAlertMs < STALE_ALERT_REPEAT_MS) return config;
+
+  const days = Math.floor((nowMs - referenceMs) / (24 * 60 * 60 * 1000));
+  const hint = config.enabled
+    ? "স্বয়ংক্রিয় ব্যাকআপ চালু আছে, কিন্তু রান হচ্ছে না — Cloud Scheduler / cron ঠিক আছে কি না দেখুন।"
+    : "স্বয়ংক্রিয় ব্যাকআপ বন্ধ আছে — সেটিংস থেকে চালু করুন বা এখনই ব্যাকআপ নিন।";
+  await alertBackupStale(`গত ${days} দিনের বেশি সময় ধরে কোনো ব্যাকআপ হয়নি। ${hint}`);
+  return await saveConfig({ ...config, lastStaleAlertAt: new Date(nowMs).toISOString() });
+}
+
 async function runDueBackupCheck() {
-  const config = await getConfig();
+  let config = await getConfig();
+  try {
+    config = await checkBackupStaleness(config);
+  } catch (e) {
+    // Monitoring must never be able to stop the real backup below.
+    console.error("checkBackupStaleness failed:", e.message);
+  }
   if (!config.enabled) return { ran: false, reason: "disabled" };
   const last = config.lastRunAt ? new Date(config.lastRunAt).getTime() : 0;
-  const dueMs = (Number(config.intervalHours) || 24) * 60 * 60 * 1000;
+  // 30 min tolerance: a daily cron fires a little earlier than yesterday's
+  // run finished (lastRunAt is stamped at the END of a run), and without this
+  // every second daily trigger would be skipped as "not due".
+  const dueMs = (Number(config.intervalHours) || 24) * 60 * 60 * 1000 - 30 * 60 * 1000;
   if (Date.now() - last < dueMs) return { ran: false, reason: "not_due" };
   const result = await createBackup(config);
   // A Drive-upload failure inside createBackup() already fired
   // alertBackupFailure for this exact run — sending a "success" push right
   // after would be confusing (and wrong: the off-site copy didn't land).
   if (!result.driveUploadError) {
-    const message = result.driveUploadSkipped
-      ? `${result.filename} — গতকাল থেকে ডেটাতে কোনো নতুন পরিবর্তন নেই, তাই Google Drive-এ নতুন কপি আপলোড করা হয়নি (লোকাল কপি নেওয়া হয়েছে)।`
-      : `${result.filename} — সফলভাবে সেভ হয়েছে এবং Google Drive-এ আপলোড হয়েছে।`;
+    const uploadedCount = Object.values(result.driveSlots || {}).filter((r) => r.status === "uploaded").length;
+    const message = uploadedCount > 0
+      ? `${result.filename} — সফলভাবে সেভ হয়েছে এবং ${uploadedCount}টি Google অ্যাকাউন্টে আপলোড হয়েছে।`
+      : result.driveUploadSkipped
+        ? `${result.filename} — গতকাল থেকে ডেটাতে কোনো নতুন পরিবর্তন নেই, তাই Google Drive-এ নতুন কপি আপলোড করা হয়নি (লোকাল কপি নেওয়া হয়েছে)।`
+        : `${result.filename} — লোকাল কপি সেভ হয়েছে (Google Drive সংযুক্ত নেই)।`;
     await alertBackupSuccess(message);
   }
   return { ran: true };
@@ -1082,13 +1420,197 @@ async function runCronBackupForAllTenants() {
   return results;
 }
 
+// ---------------------------------------------------------------------------
+// Company-side copies (lib/companyBackup.js). Independent of every
+// institution setting: runs for trial/active/suspended institutions whether or
+// not they enabled auto-backup or connected Drive, and — unlike the
+// institution-side step above — also for suspended / expired ones
+// (allowInactive), so an institution that stopped paying keeps a safe copy.
+// Cancelled institutions get no NEW copies (existing ones stay in storage).
+// Multi-tenant only: a single-tenant deployment has no registry to record
+// per-institution state in.
+// ---------------------------------------------------------------------------
+
+// The institution's OWN backup situation, snapshotted into the company state
+// so the platform list can show it without opening every tenant.
+async function collectTenantBackupFacts() {
+  const config = await getConfig();
+  const drives = await googleDrive.getAllStatus();
+  const slim = (d) => ({ connected: Boolean(d?.connected), accountEmail: d?.accountEmail || "", lastUploadError: d?.lastUploadError || "" });
+  return {
+    autoEnabled: Boolean(config.enabled),
+    lastBackupAt: config.lastRunAt || "",
+    drive: slim(drives.primary),
+    drive2: slim(drives.secondary),
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+async function runCompanyCopyForInstitution(institution, { force = false } = {}) {
+  return tenantResolve.withTenantByCode(
+    institution.code,
+    () =>
+      companyBackup.runForCurrentTenant({
+        institution,
+        exportSnapshot: exportJsonBackup,
+        collectFacts: collectTenantBackupFacts,
+        force,
+      }),
+    { allowInactive: true }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Company-side RESTORE (ধাপ ৩-২). Brings an institution's data back from one
+// of the company's own copies, driven by a platform admin (routes/platform.js
+// — super_admin only). Everything runs inside the institution's own tenant
+// context, using the SAME restore engine institutions use for themselves
+// (performRestore → one transaction, TRUNCATE + INSERT per selected section,
+// own safety copy, audit rows), plus company-side guard rails:
+//   1. a fresh company copy of the CURRENT data is taken first and must
+//      succeed — no safety copy, no restore;
+//   2. only sections the admin ticked are touched;
+//   3. the institution's current Google Drive connections are kept;
+//   4. the acting user is a synthetic "platform" user (never a tenant user id).
+// ---------------------------------------------------------------------------
+
+function httpError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+// What restoring this copy would change: per-section row counts of the copy vs
+// the live database. Nothing is modified.
+async function previewCompanyCopy(institution, fileName) {
+  if (!companyBackup.isValidCopyName(fileName)) throw httpError(400, "অবৈধ কপির নাম");
+  let buffer;
+  try {
+    buffer = await companyBackup.getCopy(institution.code, fileName);
+  } catch (e) {
+    throw httpError(404, `কপিটি পড়া যায়নি: ${e.message}`);
+  }
+  try {
+    return await tenantResolve.withTenantByCode(institution.code, () => getRestoreReport(buffer), { allowInactive: true });
+  } catch (e) {
+    if (e.status) throw e;
+    throw httpError(400, e.message || "কপিটি পড়া যায়নি");
+  }
+}
+
+async function restoreFromCompanyCopy(institution, { fileName, tables, admin }) {
+  if (!companyBackup.isConfigured()) throw httpError(400, "কোম্পানির ব্যাকআপ স্টোরেজ সেটআপ করা নেই।");
+  if (!companyBackup.isValidCopyName(fileName)) throw httpError(400, "অবৈধ কপির নাম");
+  const selected = Array.isArray(tables) ? BACKUP_TABLES.filter((t) => tables.includes(t)) : [];
+  if (!selected.length) throw httpError(400, "অন্তত একটা সেকশন বাছাই করুন।");
+
+  // Read + validate the copy BEFORE touching anything.
+  let buffer;
+  try {
+    buffer = await companyBackup.getCopy(institution.code, fileName);
+    normalizeBackupDocument(decodeBackupToJson(buffer));
+  } catch (e) {
+    throw httpError(400, `কপিটি ব্যবহার করা যাচ্ছে না: ${e.message}`);
+  }
+
+  const platformUser = {
+    id: null, // never a tenant user id (a platform admin id could collide with one)
+    name: `প্ল্যাটফর্ম: ${admin.email}`,
+    role: "Platform Admin",
+    email: admin.email,
+  };
+
+  const outcome = await tenantResolve.withTenantByCode(
+    institution.code,
+    async () => {
+      // 1) Safety copy of the CURRENT data in company storage — mandatory.
+      const safety = await companyBackup.runForCurrentTenant({
+        institution,
+        exportSnapshot: exportJsonBackup,
+        collectFacts: collectTenantBackupFacts,
+        force: true,
+      });
+      if (safety.status !== "uploaded") {
+        throw httpError(502, `রিস্টোর শুরু হয়নি: বর্তমান ডাটার নিরাপত্তা-কপি নেওয়া যায়নি (${safety.error || safety.status})।`);
+      }
+      // 2) The restore itself (also takes the institution's own local safety backup).
+      const { beforeBackup, report } = await performRestore(buffer, platformUser, selected, true, { keepCurrentGoogleDriveAuth: true });
+      return { safetyCopy: safety.key, localSafetyBackup: beforeBackup.filename, report };
+    },
+    { allowInactive: true }
+  );
+
+  await companyBackup.markRestored(institution, {
+    file: fileName,
+    tables: outcome.report.tables,
+    safetyKey: outcome.safetyCopy,
+    byEmail: admin.email,
+  });
+  return outcome;
+}
+
+async function runCompanyCopiesForAllTenants() {
+  const setup = companyBackup.describeSetup();
+  if (process.env.MULTI_TENANT_MODE !== "true" || !setup.configured) {
+    return { configured: setup.configured, missing: setup.missing, results: [] };
+  }
+  const institutions = (await registryDb.listInstitutions()).filter((i) => i.status !== "cancelled");
+  const results = [];
+  for (const inst of institutions) {
+    try {
+      const r = await runCompanyCopyForInstitution(inst);
+      results.push({ institutionCode: inst.code, ...r });
+    } catch (e) {
+      // e.g. the tenant schema could not be opened — record it so the list
+      // shows red instead of the problem staying invisible.
+      console.warn(`company copy failed for ${inst.code}:`, e.message);
+      results.push({ institutionCode: inst.code, status: "failed", error: e.message });
+      await companyBackup.recordFailure(inst, e.message);
+    }
+  }
+
+  // One digest e-mail for everything in red (repeats at most once a day per institution).
+  try {
+    const alertable = await companyBackup.collectAlertable();
+    if (alertable.length && (await notifyCompanyBackupProblems(alertable))) {
+      await companyBackup.markAlerted(alertable);
+    }
+  } catch (e) {
+    console.warn("company backup alert digest failed:", e.message);
+  }
+  return { configured: true, missing: [], results };
+}
+
+// What the restore test checks a copy against: the SAME constants the real
+// restore engine above uses, so the test cannot drift from it.
+const RESTORE_TEST_SPEC = { format: BACKUP_FORMAT, requiredTables: RESTORE_REQUIRED_TABLES, tables: BACKUP_TABLES };
+
 async function cronRunHandler(req, res) {
   if (!verifyCronSecret(req)) {
     return res.status(401).json({ error: "Unauthorized" });
   }
   try {
     const results = await runCronBackupForAllTenants();
-    res.json({ ok: true, results });
+    // Company-side copies run in their own step so a problem there can never
+    // affect (or be hidden by) the institutions' own backups above.
+    let companyCopies = { configured: companyBackup.isConfigured(), results: [] };
+    try {
+      companyCopies = await runCompanyCopiesForAllTenants();
+    } catch (e) {
+      console.error("company backup copies failed:", e.message);
+      companyCopies = { ...companyCopies, error: e.message };
+    }
+    // ধাপ ৪-গ: monthly automatic restore test of the newest company copy (a few
+    // institutions per night; never touches live data). Own step + try/catch so
+    // a problem here can't hide or break the backups above.
+    let restoreTests = { configured: false, results: [] };
+    try {
+      restoreTests = await restoreTest.runMonthlyForAllTenants(RESTORE_TEST_SPEC);
+    } catch (e) {
+      console.error("restore test run failed:", e.message);
+      restoreTests = { ...restoreTests, error: e.message };
+    }
+    res.json({ ok: true, results, companyCopies, restoreTests });
   } catch (e) {
     res.status(500).json({ error: e.message || "Cron backup run failed" });
   }
@@ -1104,16 +1626,28 @@ router.cronRunHandler = cronRunHandler;
 // property on the exported router object. See that script for the actual
 // test scenarios (round-trip restore, corrupt/wrong-key rejection,
 // concurrent-restore locking).
+// Used by routes/platform.js (platform admin "ব্যাকআপ স্বাস্থ্য" page).
+router.company = {
+  runForInstitution: runCompanyCopyForInstitution,
+  previewCopy: previewCompanyCopy,
+  restoreFromCopy: restoreFromCompanyCopy,
+  testRestore: (institution) => restoreTest.testInstitution(institution, RESTORE_TEST_SPEC),
+  BACKUP_TABLES,
+  RestoreLockError,
+};
+
 router.__test__ = {
   createBackup,
   restoreJsonBackup,
+  checkBackupStaleness,
   decodeBackupToJson,
   getRestoreReport,
   performRestore,
   normalizeBackupDocument,
   BACKUP_TABLES,
   RESTORE_REQUIRED_TABLES,
-  GOOGLE_DRIVE_AUTH_KEY,
+  GOOGLE_DRIVE_AUTH_KEY: GOOGLE_DRIVE_AUTH_KEYS[0], // primary row (kept for older tests)
+  GOOGLE_DRIVE_AUTH_KEYS,
 };
 
 // Exposed separately (not just reachable through the router below) so

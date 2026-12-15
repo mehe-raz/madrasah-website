@@ -7,6 +7,7 @@ import { PublicFooter } from "../components/PublicFooter";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { PublicPageSkeleton } from "../components/PublicPageSkeleton";
 import { C } from "../theme/colors";
+import { cloudinaryResize } from "../lib/cloudinaryImage";
 
 export function ClassesCourses() {
   const { site, content, loading } = usePublicSite();
@@ -80,7 +81,7 @@ export function ClassesCourses() {
               >
                 {c.image && (
                   <img
-                    src={c.image}
+                    src={cloudinaryResize(c.image, "f_auto,q_auto,w_800")}
                     alt=""
                     loading="lazy"
                     decoding="async"

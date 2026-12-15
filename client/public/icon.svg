@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Madrasah ERP">
   <rect width="512" height="512" rx="96" fill="#0f766e"/>
-  <text x="256" y="300" text-anchor="middle" font-size="220" fill="#fff">=L</text>
+  <path fill="#ffffff" d="M160 280 C160 210 216 190 256 130 C296 190 352 210 352 280 Z M160 292 H352 V400 H288 V356 C288 336 274 320 256 312 C238 320 224 336 224 356 V400 H160 Z M108 220 L126 184 L144 220 V400 H108 Z M368 220 L386 184 L404 220 V400 H368 Z M250 96 H262 V132 H250 Z"/>
 </svg>

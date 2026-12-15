@@ -5,7 +5,8 @@
 // tunnel URL is never exposed to the client directly.
 
 import { useEffect, useRef, useState } from "react";
-import Hls from "hls.js";
+// hls.js ভারী — শুধু ক্যামেরা স্ট্রিম চালুর সময় dynamic import (ধাপ ৪), পেজ লোডে নয়।
+import type Hls from "hls.js";
 import { api } from "../lib/api";
 import { C } from "../theme/colors";
 import { useLanguage } from "../context/AppSettingsContext";
@@ -35,21 +36,25 @@ export function CameraFeed({ cameraId, name, location, active, height = 180 }: C
     }
 
     let cancelled = false;
+    const videoEl = videoRef.current;
     // Copy videoRef into a local variable so the cleanup closure holds a stable
     // reference even if React reassigns the ref before cleanup runs.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- setLoading/setStreamError reset state at the start of each new fetch; the loading spinner is already visible via initial state so there is no cascading-render concern
     setLoading(true);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- same rationale as above
     setStreamError("");
 
     api.cameras
       .getStreamUrl(cameraId)
-      .then(({ streamUrl }) => {
+      .then(async ({ streamUrl }) => {
         if (cancelled || !videoRef.current) return;
         setLoading(false);
 
-        if (Hls.isSupported()) {
-          const hls = new Hls({
+        const { default: HlsLib } = await import("hls.js");
+        // dynamic import-এর সময় কম্পোনেন্ট বন্ধ/বদলে যেতে পারে।
+        if (cancelled || !videoRef.current) return;
+
+        if (HlsLib.isSupported()) {
+          const hls = new HlsLib({
             // Disable web-worker so no extra worker file is needed in the build
             enableWorker: false,
             // Low-latency tuning: keep live playback close to the edge
@@ -58,7 +63,7 @@ export function CameraFeed({ cameraId, name, location, active, height = 180 }: C
           hlsRef.current = hls;
           hls.loadSource(streamUrl);
           hls.attachMedia(videoRef.current);
-          hls.on(Hls.Events.ERROR, (_evt, data) => {
+          hls.on(HlsLib.Events.ERROR, (_evt, data) => {
             if (data.fatal) {
               setStreamError(c.streamError);
               hls.destroy();
@@ -86,7 +91,7 @@ export function CameraFeed({ cameraId, name, location, active, height = 180 }: C
         hlsRef.current = null;
       }
       // Use a local variable so cleanup captures a stable DOM reference.
-      const video = videoRef.current;
+      const video = videoEl;
       if (video) {
         video.src = "";
         video.load();

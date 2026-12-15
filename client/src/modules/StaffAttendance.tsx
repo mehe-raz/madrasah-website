@@ -28,7 +28,7 @@ export function StaffAttendance() {
   const { t } = useLanguage();
   const c = t.staffAttendance;
 
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" }));
   const [rows, setRows] = useState<StaffAttendanceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -74,11 +74,16 @@ export function StaffAttendance() {
   const markAll = (status: string) => setRows(rows.map((r) => ({ ...r, att: status })));
 
   const handleSave = async () => {
+    const marked = rows.filter((r) => r.att || entryInputs[r.id] || exitInputs[r.id]);
+    if (marked.length === 0) {
+      setSaveError(c.markFirst);
+      return;
+    }
     setSaving(true);
     setSaveError("");
     try {
       const result = await api.saveStaffAttendance(
-        rows.map((r) => ({
+        marked.map((r) => ({
           staffId: r.id,
           status: r.att || PRESENT,
           entryTime: timeInputToIso(date, entryInputs[r.id] || ""),
@@ -125,6 +130,11 @@ export function StaffAttendance() {
           </Field>
         </div>
 
+        {!loading && rows.some((r) => !r.att) && (
+          <p className="page-subtitle">
+            {c.notTaken}: {rows.filter((r) => !r.att).length}
+          </p>
+        )}
         {saveError && <div className="alert alert--rose">{saveError}</div>}
 
         <div className="staff-attendance-toolbar">

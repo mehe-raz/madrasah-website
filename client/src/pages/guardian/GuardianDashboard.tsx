@@ -7,6 +7,7 @@ import type { GuardianShellContext } from "../../components/GuardianShell";
 import { classTreeLabel } from "../../lib/classTree";
 import type { ClassOption } from "../../types";
 import { Icons } from "../../lib/icons";
+import { cloudinaryResize } from "../../lib/cloudinaryImage";
 
 const statusBadgeClass = (status: string | null) => {
   if (status === "উপস্থিত") return "guardian-status-badge--present";
@@ -93,7 +94,7 @@ export function GuardianDashboard() {
           {children.map((c) => (
             <div key={c.id} className="soft-panel guardian-child-card">
               {c.studentPhoto ? (
-                <img src={c.studentPhoto} alt="" className="guardian-child-avatar" />
+                <img src={cloudinaryResize(c.studentPhoto, "f_auto,q_auto,w_120")} alt="" className="guardian-child-avatar" />
               ) : (
                 <div className="guardian-child-avatar guardian-child-avatar--placeholder">
                   <Icons.childAvatar size={22} />

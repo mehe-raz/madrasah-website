@@ -3,6 +3,17 @@
 Read this file every session, regardless of what the user's message says —
 it may carry unfinished work from a previous AI agent's session.
 
+> **মোবাইল অ্যাপ কাজ (PWA → APK) আলাদা ট্র্যাকারে চলছে:** `docs/MOBILE_APP_PLAN.md`
+> (অবস্থা বোর্ড সেখানেই; এই ফাইলের নিচের টাস্কগুলোর সাথে সম্পর্কহীন)। ইউজার "ধাপ N" বা
+> "মোবাইল অ্যাপ" বললে ওই ফাইল পড়ো। ধাপ ৫-এর রিপোর্ট: `docs/MOBILE_SECURITY_REPORT.md`।
+>
+> **গেট লক / ZKTeco মেশিন / হাজিরা নিয়ম আলাদা ট্র্যাকারে:** `docs/GATE_ACCESS_PLAN.md` (অবস্থা বোর্ড ও
+> হ্যান্ডঅফ নোট সেখানে)। ইউজার "গেট ভাগ N" বা "যেখানে থেমেছিল" বললে ওই ফাইল পড়ো।
+
+> **ব্যাকআপ/রিকভারি (ধাপ ১–৪) আলাদা ট্র্যাকারে:** `docs/COMPANY_BACKUP_PLAN.md` (অবস্থা বোর্ড সেখানে)।
+> ইউজার "ধাপ ৩-১/৩-২", "কোম্পানির কপি" বা ব্যাকআপ নিয়ে "যেখানে থেমেছিল" বললে ওই ফাইল পড়ো।
+> চালু করতে যা বাকি (ENV ভ্যারিয়েবল, স্টোরেজ বালতি, Cloud Scheduler জব) তার তালিকা: `docs/PENDING_SETUP.md` (এখনো কিছুই সেট করা হয়নি)।
+
 **Phase-naming rule (added 2026-08-06, after a mislabeling incident — see
 the second entry below for the full story):** never title a task entry
 "BUSINESS_READINESS_ROADMAP Phase N" unless the work matches what
@@ -12,6 +23,20 @@ time — even when the task is answering a question the roadmap left open
 under a *different* phase. If it doesn't match a phase verbatim, name it
 something else ("Phase 8C follow-up", "ad-hoc", etc.) instead of borrowing
 the next sequential number.
+
+## অফলাইন কাজের ধাপ (2026-12-14) — ইউজার "অফলাইন ধাপ N" বললে (মোবাইল প্ল্যানের ধাপ নয়)
+
+- [x] অফলাইন ধাপ ১: সিঙ্কের ত্রুটি + সিঙ্ক কেন্দ্র (`lib/syncPolicy.ts`, `components/SyncCenter.tsx`)।
+  বাকি: `npm run check` ও ফোনে পরীক্ষা (`docs/OFFLINE_FIRST_TESTING.md` §৬)।
+- [x] অফলাইন ধাপ ২: আয় ও খরচ এন্ট্রি (সার্ভার রুটে `idempotent` সহ, খরচে ঐচ্ছিক `date`)।
+  বাকি: `npm run check` ও ফোনে পরীক্ষা। অফলাইনে নেওয়া ফি-তে এখন আদায়ের দিনের তারিখ বসে (সর্বোচ্চ ৯০ দিন পুরনো; নাহলে সিঙ্কের দিন)।
+- [x] অফলাইন ধাপ ৩: বিষয়ভিত্তিক নম্বর এন্ট্রি, হিফজের পারা ও সবক। বাকি: `npm run check` ও ফোনে পরীক্ষা।
+  প্রকাশ/মুছা অনলাইনেই। জানা সীমা: একই পারা/নম্বর অন্যজন অনলাইনে বদলালে পরে সিঙ্ক হওয়া পুরনোটা সেটা বদলে দেয়।
+- [x] অফলাইন ধাপ ৪: ছাত্র ও স্টাফ সম্পাদনা, স্টাফ যোগ, ক্লাস পোস্ট (নোটিশ/বাড়ির কাজ), "ডাটা কত পুরনো" দেখানো।
+  বাকি: `npm run check` ও ফোনে পরীক্ষা (`docs/OFFLINE_FIRST_TESTING.md` §৯)।
+  সংঘাত-নিয়ম: অফলাইন সম্পাদনা শুধু বদলানো ঘর + আগের মান (`_base`) পাঠায়; সার্ভার (`server/src/lib/editConflict.js`)
+  ওই ঘর অন্য কেউ বদলে থাকলে পুরো বদল ফেরত দেয় (409) — সিঙ্ক কেন্দ্রে "আমারটা রাখুন" বা "বাদ দিন"। অনলাইনে সরাসরি সেভে আগের নিয়মই (শেষ সেভ জেতে)।
+  ছবি/ডকুমেন্ট সংঘাতে মেলানো হয় না। একই রেকর্ডের দুটি অসিঙ্ক অফলাইন বদল জোড়া লাগে।
 
 ## Task: "জেনারেল মোড" — স্কুল/কলেজ/কোচিং সেন্টারের জন্য দ্বিতীয়
 প্রোডাক্ট-ভ্যারিয়েন্ট (৮ Phase-এ, পুরো পরিকল্পনা `docs/GENERAL_MODE_PLAN.md`-এ)
@@ -4282,3 +4307,22 @@ Started: [YYYY-MM-DD]
 পরের অংশ করতে যা context লাগবে — নাম/স্ট্রাকচার/সিদ্ধান্ত যা এই সেশনে ঠিক
 হয়েছে এবং কোথাও লেখা নেই।
 ```
+
+## হাজিরা: বাংলাদেশ সময় + স্বয়ংক্রিয় অনুপস্থিত (2026-12-11)
+
+Status: কোড শেষ, `npm run check` ও আসল মেশিনে যাচাই বাকি।
+
+- `server/src/lib/bdTime.js` — হাজিরার তারিখ/সময় Asia/Dhaka-তে (আগে UTC হিসাব হতো)।
+- `server/src/lib/autoAbsent.js` + `autoAbsentScheduler.js` — শিফট ও fingerprint/card আছে এমন কেউ
+  শিফট শুরু + grace + `AUTO_ABSENT_AFTER_MINUTES` (ডিফল্ট ৬০) পরেও পাঞ্চ না করলে "অনুপস্থিত"।
+  ওই শিফটের অন্তত ২০% পাঞ্চ না করলে (ছুটি/মেশিন বন্ধ) কাউকে ধরা হয় না। বন্ধ করতে `DISABLE_AUTO_ABSENT=true`।
+- `attendanceMissing` রিমাইন্ডার এখন "অনুপস্থিত" ছাত্রদেরও ধরে।
+
+## ডিভাইস পাঞ্চের সময় ও অফলাইন queue (2026-12-11)
+
+Status: কোড শেষ, `npm run check` ও আসল মেশিনে যাচাই বাকি।
+
+- পাঞ্চের সময় এখন মেশিনের রেকর্ড করা সময় (বাংলাদেশ)। মেশিনের ঘড়ি অচল হলে সার্ভারের সময়।
+- দেরিতে বা দুইবার পৌঁছানো পাঞ্চে হাজিরা ঠিক থাকে।
+- `hardware-bridge` পাঞ্চ আগে `pending-punches.json`-এ রাখে, সার্ভার পেলে পাঠায়।
+- ADMS endpoint সেভ ব্যর্থ হলে `OK` বলে না, যাতে মেশিন আবার পাঠায়।

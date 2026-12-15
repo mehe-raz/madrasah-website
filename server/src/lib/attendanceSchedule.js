@@ -8,6 +8,7 @@
 // a shift assigned never regresses or breaks.
 
 const db = require("../db");
+const { bdMinutesOfDay } = require("./bdTime");
 
 // class_shifts.class is a plain text primary key (see supabase_schema.sql
 // Phase 1 comment — classOptions/classTree have no table of their own), so
@@ -43,14 +44,11 @@ async function resolveShiftForStaff(staffRow) {
 function computeEntryStatus(punchTimeIso, shift) {
   if (!shift || !shift.active) return "উপস্থিত";
 
-  const punchDate = new Date(punchTimeIso);
   const [startH, startM] = shift.startTime.split(":").map(Number);
-  const graceMinutes = shift.graceMinutes || 0;
+  const deadline = startH * 60 + startM + (shift.graceMinutes || 0);
 
-  const deadline = new Date(punchDate);
-  deadline.setHours(startH, startM + graceMinutes, 0, 0);
-
-  return punchDate > deadline ? "দেরিতে" : "উপস্থিত";
+  // Shift times are Bangladesh clock times; compare in the same zone.
+  return bdMinutesOfDay(punchTimeIso) > deadline ? "দেরিতে" : "উপস্থিত";
 }
 
 // docs/SHIFT_SCHEDULE_PLAN.md, Phase 7 — same deadline math as
@@ -63,15 +61,10 @@ function computeEntryStatus(punchTimeIso, shift) {
 function lateMinutesFor(entryTimeIso, shift) {
   if (!entryTimeIso || !shift || !shift.active) return null;
 
-  const entryDate = new Date(entryTimeIso);
   const [startH, startM] = shift.startTime.split(":").map(Number);
-  const graceMinutes = shift.graceMinutes || 0;
-
-  const deadline = new Date(entryDate);
-  deadline.setHours(startH, startM + graceMinutes, 0, 0);
-
-  const diffMinutes = Math.round((entryDate.getTime() - deadline.getTime()) / 60000);
-  return diffMinutes > 0 ? diffMinutes : null;
+  const deadline = startH * 60 + startM + (shift.graceMinutes || 0);
+  const minutes = Math.round(bdMinutesOfDay(entryTimeIso) - deadline);
+  return minutes > 0 ? minutes : null;
 }
 
 module.exports = { resolveShiftForClass, resolveShiftForStaff, computeEntryStatus, lateMinutesFor };

@@ -7,6 +7,7 @@ import { PublicFooter } from "../components/PublicFooter";
 import { PublicPageSkeleton } from "../components/PublicPageSkeleton";
 import { C } from "../theme/colors";
 import { Icons } from "../lib/icons";
+import { cloudinaryResize } from "../lib/cloudinaryImage";
 
 export function Admission() {
   const { site, content, loading } = usePublicSite();
@@ -72,7 +73,7 @@ export function Admission() {
             <div key={`${step.title}-${i}`} className="soft-panel hover-lift" style={{ padding: 0, overflow: "hidden" }}>
               {step.image && (
                 <img
-                  src={step.image}
+                  src={cloudinaryResize(step.image, "f_auto,q_auto,w_800")}
                   alt=""
                   loading="lazy"
                   decoding="async"

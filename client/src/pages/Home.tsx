@@ -205,7 +205,7 @@ export function Home() {
               >
                 {d.image && (
                   <img
-                    src={d.image}
+                    src={cloudinaryResize(d.image, "f_auto,q_auto,w_800")}
                     alt=""
                     loading="lazy"
                     decoding="async"

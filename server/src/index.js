@@ -27,7 +27,7 @@ function validateEnv() {
     throw new Error(`Missing or invalid production env: ${missing.join(", ")}. Add them in Render Dashboard → Environment.`);
   }
   if (!process.env.CLIENT_ORIGIN) {
-    console.warn("CLIENT_ORIGIN not set — CORS will only allow *.vercel.app origins");
+    console.warn("CLIENT_ORIGIN not set — set it to your website URL, or cross-origin requests will be blocked");
   }
 }
 
@@ -48,6 +48,7 @@ const path = require("path");
 
 const app = express();
 const db = require("./db");
+const { isAllowedOrigin } = require("./lib/allowedOrigins");
 const { requireAuth, validateAuthConfig } = require("./middleware/auth");
 const { validatePlatformAuthConfig } = require("./middleware/platformAuth");
 const { rbacMiddleware } = require("./middleware/rbac");
@@ -64,25 +65,6 @@ const allowedOrigins = (CLIENT_ORIGIN || "")
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
-
-function isAllowedOrigin(origin) {
-  if (!origin) return true;
-  if (allowedOrigins.includes(origin)) return true;
-  try {
-    const parsed = new URL(origin);
-    if (parsed.hostname.endsWith(".vercel.app")) return true;
-    const rootDomain = (process.env.PLATFORM_ROOT_DOMAIN || "").toLowerCase();
-    if (rootDomain) {
-      const host = parsed.hostname.toLowerCase();
-      // Accept the root domain itself and any subdomain of it
-      // (tenant-a.oriluxbd.com, www.oriluxbd.com, oriluxbd.com, ...).
-      if (host === rootDomain || host.endsWith(`.${rootDomain}`)) return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
 
 app.set("trust proxy", 1);
 
@@ -262,6 +244,14 @@ app.use("/platform", express.static(path.join(__dirname, "..", "public-platform"
 // No-op (next() immediately) unless PLATFORM_ROOT_DOMAIN is set, so a
 // single-tenant deployment without it configured is completely unaffected.
 // ----------------------------------------------------------------------------
+// Android APK (TWA) ownership proof. Android fetches this from every host an
+// app opens (root domain and each tenant subdomain), so it is registered
+// before the apex marketing handler and the SPA catch-all below.
+app.get("/.well-known/assetlinks.json", (_req, res) => {
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(path.join(__dirname, "..", "well-known", "assetlinks.json"));
+});
+
 const marketingDist = path.join(__dirname, "..", "public-marketing");
 const marketingStatic = express.static(marketingDist, { index: false });
 
@@ -524,9 +514,15 @@ app.use("/api/class-shifts", require("./routes/classShifts"));
 // (Phase 3, /api/camera-bridge/event) will be mounted in the public chain,
 // not here — it uses secretKey auth, not the JWT/rbac chain.
 app.use("/api/cameras", require("./routes/cameras"));
+// docs/GATE_ACCESS_PLAN.md, ভাগ ১ — gate rule book (Admin/Super Admin only).
+app.use("/api/gate", require("./routes/gate"));
+// ভাগ ৩ — leave passes (Admin/Super Admin + Teacher for own classes).
+app.use("/api/gate-passes", require("./routes/gatePasses"));
 app.use("/api/guardian-approvals", require("./routes/guardianApprovals"));
 app.use("/api/dashboard", require("./routes/dashboard"));
 app.use("/api/delete-requests", require("./routes/deleteRequests"));
+app.use("/api/recycle-bin", require("./routes/recycleBin"));
+app.use("/api/support", require("./routes/support"));
 app.use("/api/reports", require("./routes/reports"));
 app.use("/api/audit-logs", require("./routes/auditLogs"));
 app.use("/api/backup", require("./routes/backup"));
@@ -721,6 +717,16 @@ async function start() {
   // above, so it starts right away rather than waiting on the optional
   // multi-tenant registry init. See guardianReminderScheduler.js.
   require("./guardianReminderScheduler").startGuardianReminderJob();
+
+  // Auto "অনুপস্থিত" for device-enrolled people who never punched.
+  require("./autoAbsentScheduler").startAutoAbsentJob();
+  require("./monthlyFeeScheduler").startMonthlyFeeJob();
+
+  // docs/COMPANY_BACKUP_PLAN.md, ধাপ ৪-ক — remove recycle-bin items older than 30 days.
+  require("./recycleBinScheduler").startRecycleBinJob();
+
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ২ — record "gate closed" once autoCloseAt passes.
+  require("./gateScheduler").startGateAutoCloseJob();
 
   // registry.* (Part 5/6 — platform/Super-Admin panel: institutions,
   // platform_admins incl. its `role` column, audit_logs, payments) still

@@ -57,6 +57,11 @@ const EXPECTED_ALLOWED = {
   // management. Admin/Super Admin only (same tier as "shifts"/"staff" —
   // see ROLE_PERMISSIONS comment in config/roles.js).
   "/api/cameras": ["Admin", "Super Admin"],
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ১ + ভাগ ৩ — gate rule book is Admin/Super
+  // Admin only ("gate"); leave passes also let a Teacher in ("gatePass"), so
+  // they live under their own prefix (see ROUTE_PERMISSION in config/roles.js).
+  "/api/gate": ["Admin", "Super Admin"],
+  "/api/gate-passes": ["Admin", "Super Admin", "Teacher"],
 };
 
 describe("ROUTE_PERMISSION table sanity", () => {

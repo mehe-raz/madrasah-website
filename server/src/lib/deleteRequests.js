@@ -1,5 +1,6 @@
 const db = require("../db");
 const { createNotification } = require("./notifications");
+const { deleteToBin } = require("./recycleBin");
 
 function isApprovalRole(role) {
   return role === "Super Admin" || role === "Admin";
@@ -59,54 +60,18 @@ async function createDeleteRequest({ entityType, entityId, label, amount, user, 
   return publicRequest(row);
 }
 
-async function deleteEntity(entityType, entityId) {
-  if (entityType === "income") {
-    const income = await db.get("SELECT * FROM income WHERE id = $1", [entityId]);
-    if (!income) return false;
-    // Same shared-receipt invariant as the immediate-delete path in
-    // routes/income.js: a Student-Fee income row's receipt matches its
-    // mirrored payments row 1:1 (see income.js's POST /), so approving a
-    // delete request for one must remove both — otherwise a request
-    // submitted by a non-approval-role user and approved later would leave
-    // exactly the same orphaned payments row the direct-delete path was
-    // fixed to avoid.
-    return db.withTransaction(async (tx) => {
-      const result = await tx.run("DELETE FROM income WHERE id = $1", [entityId]);
-      if (result.rowCount > 0 && income.category === "Student Fee") {
-        if (income.studentId) {
-          await tx.run("UPDATE students SET due = due + $1 WHERE id = $2", [income.amount, income.studentId]);
-        }
-        if (income.receipt) {
-          await tx.run("DELETE FROM payments WHERE receipt = $1", [income.receipt]);
-        }
-      }
-      return result.rowCount > 0;
-    });
-  }
-
-  if (entityType === "payment-delete") {
-    const payment = await db.get("SELECT * FROM payments WHERE id = $1", [entityId]);
-    if (!payment) return false;
-    await db.withTransaction(async (tx) => {
-      if (payment.studentId) {
-        await tx.run("UPDATE students SET due = due + $1 WHERE id = $2", [payment.amount, payment.studentId]);
-      }
-      await tx.run("DELETE FROM income WHERE receipt = $1 AND category = 'Student Fee'", [payment.receipt]);
-      await tx.run("DELETE FROM payments WHERE id = $1", [entityId]);
-    });
-    return true;
-  }
-
-  if (entityType === "expense") {
-    const result = await db.run("DELETE FROM expenses WHERE id = $1", [entityId]);
-    return result.rowCount > 0;
-  }
-
-  if (entityType === "user-delete") {
-    const result = await db.run("DELETE FROM users WHERE id = $1", [entityId]);
-    return result.rowCount > 0;
-  }
-  return false;
+// Approved delete requests also go through the recycle bin (lib/recycleBin.js),
+// so an approved deletion can be undone for 30 days. `actor` is the approver.
+async function deleteEntity(entityType, entityId, actor) {
+  const binType = {
+    income: "income",
+    "payment-delete": "payment",
+    expense: "expense",
+    "user-delete": "user",
+  }[entityType];
+  if (!binType) return false;
+  const result = await deleteToBin(binType, entityId, actor);
+  return result.deleted;
 }
 
 async function applyUserUpdate(entityId, payload) {

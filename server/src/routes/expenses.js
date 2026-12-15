@@ -4,8 +4,11 @@ const { createDeleteRequest, isApprovalRole } = require("../lib/deleteRequests")
 const { requirePermission } = require("../middleware/rbac");
 const { requirePlanFeature } = require("../middleware/planGate");
 const { recordAudit } = require("../lib/auditLog");
+const { deleteToBin } = require("../lib/recycleBin");
 const { validate } = require("../middleware/validate");
 const { expenseCreateSchema } = require("../lib/opsSchemas");
+const { bdDate } = require("../lib/bdTime");
+const { idempotent } = require("../middleware/idempotency");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
@@ -79,9 +82,10 @@ router.get("/", async (req, res) => {
   res.json(rows);
 });
 
-router.post("/", validate(expenseCreateSchema), async (req, res) => {
+router.post("/", validate(expenseCreateSchema), idempotent(async (req, res) => {
   const { cat, amount: amt, note } = req.body;
-  const date = new Date().toISOString().slice(0, 10);
+  // Bangladesh date (see routes/payments.js) — UTC put early-morning entries on the previous day.
+  const date = req.body.date || bdDate();
   const result = await db.run(
     "INSERT INTO expenses (cat, amount, date, note) VALUES ($1, $2, $3, $4) RETURNING id",
     [cat, amt, date, note || ""]
@@ -95,7 +99,7 @@ router.post("/", validate(expenseCreateSchema), async (req, res) => {
     details: { cat, amount: amt, note: note || "" },
   });
   res.status(201).json({ id: result.insertId, cat, amount: amt, date, note: note || "" });
-});
+}));
 
 router.delete("/:id", async (req, res) => {
   const existing = await db.get("SELECT * FROM expenses WHERE id = $1", [req.params.id]);
@@ -112,8 +116,8 @@ router.delete("/:id", async (req, res) => {
     return res.status(202).json({ ok: true, pendingApproval: true, request });
   }
 
-  const result = await db.run("DELETE FROM expenses WHERE id = $1", [req.params.id]);
-  if (result.rowCount === 0) return res.status(404).json({ error: "ব্যয় পাওয়া যায়নি" });
+  const result = await deleteToBin("expense", existing.id, req.user);
+  if (!result.deleted) return res.status(404).json({ error: "ব্যয় পাওয়া যায়নি" });
   await recordAudit({
     action: "expense.deleted",
     actor: req.user,

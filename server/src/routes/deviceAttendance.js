@@ -34,6 +34,10 @@ const { devicePunchSchema } = require("../lib/opsSchemas");
 // and JSON response shape — only the DB work in between moved out.
 const { recordDevicePunch, toStudentPayload, toStaffPayload } = require("../lib/devicePunch");
 
+const { isKioskKey, isKioskToken, newToken, sha256 } = require("../lib/kioskKey");
+
+const { isKioskOpen } = require("../lib/kioskWindow");
+
 const router = express.Router();
 
 // Open to the internet like /api/public/* — tighter than apiLimiter
@@ -69,7 +73,7 @@ async function authenticateDevice(deviceId, secretKey) {
 }
 
 router.post("/punch", devicePunchLimiter, validate(devicePunchSchema), async (req, res) => {
-  const { deviceId, secretKey, identifier, identifierType } = req.body;
+  const { deviceId, secretKey, identifier, identifierType, punchedAt } = req.body;
 
   const device = await authenticateDevice(deviceId, secretKey);
   if (!device) return res.status(401).json({ error: "ডিভাইস শনাক্ত করা যায়নি" });
@@ -79,7 +83,7 @@ router.post("/punch", devicePunchLimiter, validate(devicePunchSchema), async (re
   // work now lives in lib/devicePunch.js's recordDevicePunch(), shared with
   // routes/deviceIngest.js's ADMS endpoint. Behavior here is unchanged from
   // before the extraction — only where the code lives moved.
-  const result = await recordDevicePunch({ device, identifier, identifierType });
+  const result = await recordDevicePunch({ device, identifier, identifierType, punchedAt });
 
   if (!result.matched) {
     // Logged (studentId/staffId null, matched false, done inside
@@ -111,12 +115,39 @@ router.post("/punch", devicePunchLimiter, validate(devicePunchSchema), async (re
   });
 });
 
-router.get("/latest-punch/:deviceId", deviceLatestLimiter, async (req, res) => {
-  const device = await db.get(
-    `SELECT id FROM attendance_devices WHERE "deviceId" = $1 AND active = true`,
-    [req.params.deviceId]
+const NOT_FOUND = { error: "ডিভাইস খুঁজে পাওয়া যায়নি" };
+
+function findKioskDevice(deviceId) {
+  return db.get(
+    `SELECT id, "secretKey", "kioskNonce", "kioskTokenHash", "kioskHideMeta", "kioskFrom", "kioskTo" FROM attendance_devices WHERE "deviceId" = $1 AND active = true`,
+    [deviceId]
   );
-  if (!device) return res.status(404).json({ error: "ডিভাইস খুঁজে পাওয়া যায়নি" });
+}
+
+// The first tablet to open the link claims it. Every failure answers like an
+// unknown device, so ids cannot be probed.
+router.post("/kiosk-pair/:deviceId", deviceLatestLimiter, async (req, res) => {
+  const device = await findKioskDevice(req.params.deviceId);
+  if (!device || !isKioskKey(device.secretKey, device.kioskNonce, req.get("X-Kiosk-Key"))) {
+    return res.status(404).json(NOT_FOUND);
+  }
+  const token = newToken();
+  // "IS NULL" makes the claim atomic when two tablets try at once.
+  const claimed = await db.get(
+    `UPDATE attendance_devices SET "kioskTokenHash" = $1 WHERE id = $2 AND "kioskTokenHash" IS NULL RETURNING id`,
+    [sha256(token), device.id]
+  );
+  if (!claimed) return res.status(404).json(NOT_FOUND);
+  res.json({ token });
+});
+
+router.get("/latest-punch/:deviceId", deviceLatestLimiter, async (req, res) => {
+  const device = await findKioskDevice(req.params.deviceId);
+  if (!device || !isKioskToken(device.kioskTokenHash, req.get("X-Kiosk-Token"))) {
+    return res.status(404).json(NOT_FOUND);
+  }
+  if (!isKioskOpen(device.kioskFrom, device.kioskTo)) return res.json({ punch: null });
+  const hide = device.kioskHideMeta;
 
   // LEFT JOIN (not JOIN) so an unmatched attempt — studentId/staffId both
   // null, matched false, see the insert in POST /punch above — still comes
@@ -138,10 +169,10 @@ router.get("/latest-punch/:deviceId", deviceLatestLimiter, async (req, res) => {
      FROM attendance_logs al
      LEFT JOIN students s ON s.id = al."studentId"
      LEFT JOIN staff st ON st.id = al."staffId"
-     LEFT JOIN attendance a ON a."studentId" = al."studentId" AND a.date = LEFT(al."punchAt", 10)
-     LEFT JOIN staff_attendance sa ON sa."staffId" = al."staffId" AND sa.date = LEFT(al."punchAt", 10)
-     WHERE al."deviceId" = $1
-     ORDER BY al."punchAt" DESC
+     LEFT JOIN attendance a ON a."studentId" = al."studentId" AND a.date = to_char(al."punchAt"::timestamptz AT TIME ZONE 'Asia/Dhaka', 'YYYY-MM-DD')
+     LEFT JOIN staff_attendance sa ON sa."staffId" = al."staffId" AND sa.date = to_char(al."punchAt"::timestamptz AT TIME ZONE 'Asia/Dhaka', 'YYYY-MM-DD')
+     WHERE al."deviceId" = $1 AND al."receivedAt" > NOW() - INTERVAL '30 seconds'
+     ORDER BY al.id DESC
      LIMIT 1`,
     [device.id]
   );
@@ -158,9 +189,9 @@ router.get("/latest-punch/:deviceId", deviceLatestLimiter, async (req, res) => {
       student: isStudent
         ? {
             name: log.studentName,
-            class: log.studentClass,
-            section: log.section,
-            roll: log.roll,
+            class: hide ? "" : log.studentClass,
+            section: hide ? "" : log.section,
+            roll: hide ? "" : log.roll,
             photo: log.studentPhoto,
             status: log.studentAttStatus || undefined,
           }
@@ -168,8 +199,8 @@ router.get("/latest-punch/:deviceId", deviceLatestLimiter, async (req, res) => {
       staff: isStaff
         ? {
             name: log.staffName,
-            designation: log.staffDesignation,
-            class: log.staffClass,
+            designation: hide ? "" : log.staffDesignation,
+            class: hide ? "" : log.staffClass,
             status: log.staffAttStatus || undefined,
           }
         : null,

@@ -23,6 +23,13 @@ const {
 const { recordAudit } = require("../lib/auditLog");
 const tenantContext = require("../tenantContext");
 const registryDb = require("../registryDb");
+// docs/GATE_ACCESS_PLAN.md, ভাগ ৫ — per-machine contact/command status.
+const { connectionState, readSeenMap } = require("../lib/deviceStatus");
+const { retryFailedCommands } = require("../lib/deviceCommandRetry");
+
+const { kioskKey } = require("../lib/kioskKey");
+
+const { isClockTime } = require("../lib/kioskWindow");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in
@@ -38,10 +45,69 @@ function generateSecret() {
 // as an API key. Listing devices never re-exposes an existing secret.
 router.get("/", async (req, res) => {
   const rows = await db.all(
-    `SELECT id, "deviceId", name, location, active, protocol, "createdAt"
+    `SELECT id, "deviceId", name, location, active, protocol, "createdAt", "kioskHideMeta", "kioskFrom", "kioskTo"
      FROM attendance_devices ORDER BY "createdAt" DESC`
   );
+
+  // ভাগ ৫ — last contact + machine command queue per device.
+  const [seen, counts, errors] = await Promise.all([
+    readSeenMap(),
+    db.all(
+      `SELECT "deviceId", status, COUNT(*)::int AS n FROM device_commands
+        WHERE status IN ('pending', 'sent', 'failed') GROUP BY "deviceId", status`
+    ),
+    db.all(
+      `SELECT DISTINCT ON ("deviceId") "deviceId", error FROM device_commands
+        WHERE status = 'failed' ORDER BY "deviceId", id DESC`
+    ),
+  ]);
+  const now = Date.now();
+  res.json(
+    rows.map((d) => {
+      const n = (status) => counts.find((c) => c.deviceId === d.id && c.status === status)?.n || 0;
+      const lastSeenAt = seen.get(d.deviceId) || null;
+      return {
+        ...d,
+        lastSeenAt,
+        connection: connectionState(lastSeenAt, now),
+        pendingCommands: n("pending") + n("sent"),
+        failedCommands: n("failed"),
+        lastError: errors.find((e) => e.deviceId === d.id)?.error || null,
+      };
+    })
+  );
+});
+
+// ভাগ ৫ — the latest machine commands for one device (newest first).
+router.get("/:id/commands", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "অবৈধ আইডি" });
+  const rows = await db.all(
+    `SELECT id, type, status, attempts, "createdAt", "sentAt", "doneAt", error
+       FROM device_commands WHERE "deviceId" = $1 ORDER BY id DESC LIMIT 30`,
+    [id]
+  );
   res.json(rows);
+});
+
+// ভাগ ৫ — "আবার পাঠান". Admin/Super Admin only (permission "gate"): it can
+// change who is let through the gate. See lib/deviceCommandRetry.js for why a
+// failed command is replaced by the current state rather than replayed.
+router.post("/:id/commands/retry", requirePermission("gate"), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "অবৈধ আইডি" });
+  const device = await db.get(`SELECT id, "deviceId" FROM attendance_devices WHERE id = $1`, [id]);
+  if (!device) return res.status(404).json({ error: "ডিভাইস খুঁজে পাওয়া যায়নি" });
+
+  const retried = await retryFailedCommands(device.id);
+  await recordAudit({
+    action: "attendanceDevice.commandsRetried",
+    actor: req.user,
+    entityType: "attendance_devices",
+    entityId: device.id,
+    label: `ব্যর্থ নির্দেশ আবার পাঠানো: ${device.deviceId} (${retried}টি)`,
+  });
+  res.json({ ok: true, retried });
 });
 
 // docs/ATTENDANCE_DEVICE_SELFSERVICE_PLAN.md, Phase 2C — staff-
@@ -69,7 +135,50 @@ router.get("/:id/latest-scan", async (req, res) => {
   res.json({ punchAt: log.punchAt, identifier: log.identifier });
 });
 
-router.post("/", validate(attendanceDeviceCreateSchema), async (req, res) => {
+// A new nonce cancels older links, and clearing the token disconnects the
+// paired tablet. The machine's secret key is not touched.
+async function resetKiosk(id) {
+  return db.get(
+    `UPDATE attendance_devices SET "kioskNonce" = $1, "kioskTokenHash" = NULL WHERE id = $2
+     RETURNING "deviceId", "secretKey", "kioskNonce"`,
+    [crypto.randomBytes(8).toString("hex"), Number(id)]
+  );
+}
+
+async function auditKiosk(req, action, label) {
+  await recordAudit({ action, actor: req.user, entityType: "attendanceDevice", entityId: Number(req.params.id), label });
+}
+
+router.post("/:id/kiosk-link", requirePermission("gate"), async (req, res) => {
+  const device = await resetKiosk(req.params.id);
+  if (!device) return res.status(404).json({ error: "ডিভাইস খুঁজে পাওয়া যায়নি" });
+  await auditKiosk(req, "attendanceDevice.kioskLinked", `New kiosk link for ${device.deviceId}`);
+  res.json({ path: `/kiosk/${encodeURIComponent(device.deviceId)}#key=${kioskKey(device.secretKey, device.kioskNonce)}` });
+});
+
+router.post("/:id/kiosk-revoke", requirePermission("gate"), async (req, res) => {
+  const device = await resetKiosk(req.params.id);
+  if (!device) return res.status(404).json({ error: "ডিভাইস খুঁজে পাওয়া যায়নি" });
+  await auditKiosk(req, "attendanceDevice.kioskRevoked", `Kiosk access revoked for ${device.deviceId}`);
+  res.json({ ok: true });
+});
+
+router.put("/:id/kiosk-options", requirePermission("gate"), async (req, res) => {
+  const { hideMeta, from = "", to = "" } = req.body || {};
+  const timesOk = (from === "" && to === "") || (isClockTime(from) && isClockTime(to));
+  if (typeof hideMeta !== "boolean" || !timesOk) {
+    return res.status(400).json({ error: "শুরু ও শেষ দুটো সময়ই দিন, অথবা দুটোই খালি রাখুন" });
+  }
+  const row = await db.get(
+    `UPDATE attendance_devices SET "kioskHideMeta" = $1, "kioskFrom" = $2, "kioskTo" = $3 WHERE id = $4 RETURNING id`,
+    [hideMeta, from, to, Number(req.params.id)]
+  );
+  if (!row) return res.status(404).json({ error: "ডিভাইস খুঁজে পাওয়া যায়নি" });
+  await auditKiosk(req, "attendanceDevice.kioskOptions", `Kiosk options changed (${from || "always"} ${to})`);
+  res.json({ ok: true });
+});
+
+router.post("/", requirePermission("gate"), validate(attendanceDeviceCreateSchema), async (req, res) => {
   const { deviceId, name, location, protocol } = req.body;
   const secretKey = generateSecret();
 
@@ -132,7 +241,7 @@ router.post("/", validate(attendanceDeviceCreateSchema), async (req, res) => {
   res.status(201).json({ ...row, secretKey });
 });
 
-router.put("/:id", validate(attendanceDeviceUpdateSchema), async (req, res) => {
+router.put("/:id", requirePermission("gate"), validate(attendanceDeviceUpdateSchema), async (req, res) => {
   const { name, location, active } = req.body;
   const row = await db.get(
     `UPDATE attendance_devices
@@ -156,10 +265,10 @@ router.put("/:id", validate(attendanceDeviceUpdateSchema), async (req, res) => {
   res.json(row);
 });
 
-router.post("/:id/regenerate-secret", async (req, res) => {
+router.post("/:id/regenerate-secret", requirePermission("gate"), async (req, res) => {
   const secretKey = generateSecret();
   const row = await db.get(
-    `UPDATE attendance_devices SET "secretKey" = $1 WHERE id = $2
+    `UPDATE attendance_devices SET "secretKey" = $1, "kioskTokenHash" = NULL WHERE id = $2
      RETURNING id, "deviceId"`,
     [secretKey, req.params.id]
   );

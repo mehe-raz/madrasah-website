@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/ui/Button";
+import { MonthlyFeeCard } from "../components/MonthlyFeeCard";
 import { ReceiptModal } from "../components/ReceiptModal";
 import { RecordCard, RecordCardList } from "../components/RecordCard";
 import { StatCard } from "../components/StatCard";
@@ -240,6 +241,7 @@ export function Fees() {
         ))}
       </div>
 
+      {canReviewFlags && tab === "due" && <MonthlyFeeCard />}
       {queuedMessage && <div className="alert alert--amber">{queuedMessage}</div>}
       {payError && <div className="alert alert--rose">{payError}</div>}
       {resolveError && <div className="alert alert--rose">{resolveError}</div>}

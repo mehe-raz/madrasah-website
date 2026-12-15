@@ -58,6 +58,16 @@ function encryptFile(inputPath, outputPath) {
   fs.writeFileSync(outputPath, Buffer.concat([salt, iv, authTag, ciphertext]));
 }
 
+/** Same as encryptFile() but for an in-memory Buffer; returns the encrypted Buffer. */
+function encryptBuffer(plaintext) {
+  const salt = crypto.randomBytes(SALT_LEN);
+  const iv = crypto.randomBytes(IV_LEN);
+  const key = deriveKey(salt);
+  const cipher = crypto.createCipheriv(ALGO, key, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return Buffer.concat([salt, iv, cipher.getAuthTag(), ciphertext]);
+}
+
 /** Reverses encryptFile(). Throws if the key is wrong or the data isn't ours. */
 function decryptBuffer(buffer) {
   if (buffer.length < SALT_LEN + IV_LEN + AUTH_TAG_LEN) {
@@ -74,4 +84,4 @@ function decryptBuffer(buffer) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
-module.exports = { isConfigured, encryptFile, decryptBuffer };
+module.exports = { isConfigured, encryptFile, encryptBuffer, decryptBuffer };

@@ -401,7 +401,21 @@ export function Students() {
     try {
       const payload = { ...form, studentPhoto: form.documents.studentPhoto || form.studentPhoto || "" };
       if (editing) {
-        const saved = await api.updateStudent(editing.id, payload);
+        const result = await api.updateStudentOrQueue(
+          editing.id,
+          payload,
+          normalizeStudent(editing) as unknown as Record<string, unknown>,
+          editing as unknown as Record<string, unknown>
+        );
+        if (result.queued || !result.data) {
+          // No connection: the change waits in the outbox (see SyncCenter).
+          if (printWindow && !printWindow.closed) printWindow.close();
+          setShowForm(false);
+          setStep(0);
+          setQueuedMessage(t.students.editQueued);
+          return;
+        }
+        const saved = result.data;
         await load();
         setEditing(saved);
         setViewing(saved);

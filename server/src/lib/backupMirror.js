@@ -20,7 +20,24 @@ const tenantContext = require("./../tenantContext");
 const failover = require("../dbFailover");
 
 let consecutiveMirrorFailures = 0;
+let lastMirrorFailureAt = "";
+let lastMirrorFailureReason = "";
 const ALERT_AFTER_N_FAILURES = 3;
+
+// Read-only snapshot for the "ব্যাকআপ অবস্থা" card (routes/backup.js
+// GET /status). Counters live in this process's memory, so after a restart
+// they start clean — the card describes "what this server instance has
+// seen since it started", which is exactly what the 3-failure alert uses too.
+function getMirrorStatus() {
+  return {
+    configured: failover.hasBackup(),
+    failedOver: failover.isFailedOver(),
+    consecutiveFailures: consecutiveMirrorFailures,
+    lastFailureAt: lastMirrorFailureAt,
+    lastFailureReason: lastMirrorFailureReason,
+    alertAfter: ALERT_AFTER_N_FAILURES,
+  };
+}
 
 function targetPoolForMirror() {
   // Mirror always targets whichever pool is NOT currently active.
@@ -65,19 +82,70 @@ async function doMirror(text, params) {
     }
     consecutiveMirrorFailures = 0;
   } catch (err) {
-    consecutiveMirrorFailures += 1;
-    console.error(
-      `Backup mirror write failed (${consecutiveMirrorFailures} consecutive):`,
-      err.message,
-      "-- statement:",
-      text.slice(0, 120)
-    );
-    if (consecutiveMirrorFailures >= ALERT_AFTER_N_FAILURES) {
-      try {
-        require("./backupAlert").notifyMirrorFailing(err.message, consecutiveMirrorFailures);
-      } catch (alertErr) {
-        console.error("Failed to send backup-mirror alert email:", alertErr.message);
-      }
+    recordMirrorFailure(err, text);
+  }
+}
+
+function recordMirrorFailure(err, text) {
+  consecutiveMirrorFailures += 1;
+  lastMirrorFailureAt = new Date().toISOString();
+  lastMirrorFailureReason = String(err?.message || err || "").slice(0, 300);
+  console.error(
+    `Backup mirror write failed (${consecutiveMirrorFailures} consecutive):`,
+    err.message,
+    "-- statement:",
+    String(text).slice(0, 120)
+  );
+  if (consecutiveMirrorFailures >= ALERT_AFTER_N_FAILURES) {
+    try {
+      require("./backupAlert").notifyMirrorFailing(err.message, consecutiveMirrorFailures);
+    } catch (alertErr) {
+      console.error("Failed to send backup-mirror alert email:", alertErr.message);
+    }
+  }
+}
+
+// Replays the write statements of ONE committed transaction (collected by
+// pg.js's withTransaction, in execution order) onto the secondary database
+// inside a single BEGIN/COMMIT of its own. pg.js only calls this AFTER the
+// primary's COMMIT succeeded, so a rolled-back transaction is never mirrored,
+// and the all-or-nothing wrapping means the secondary never ends up with
+// half of a payment (e.g. the payments row without the matching student-due
+// update). A single dedicated client is required — a transaction can't span
+// pool.query() calls.
+async function doMirrorTransaction(statements) {
+  const targetPool = targetPoolForMirror();
+  if (!targetPool) return;
+
+  const tenant = tenantContext.get();
+  const schemaName = tenant?.institution?.schema_name;
+
+  const client = await targetPool.connect();
+  let current = "BEGIN";
+  try {
+    if (schemaName) await client.query(`SET search_path TO "${schemaName}", public`);
+    await client.query("BEGIN");
+    for (const stmt of statements) {
+      current = stmt.text;
+      await client.query(stmt.text, stmt.params);
+    }
+    current = "COMMIT";
+    await client.query("COMMIT");
+    consecutiveMirrorFailures = 0;
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // connection already broken — release() below discards it
+    }
+    recordMirrorFailure(err, current);
+  } finally {
+    try {
+      if (schemaName) await client.query("SET search_path TO public");
+    } catch {
+      // see above
+    } finally {
+      client.release();
     }
   }
 }
@@ -92,4 +160,13 @@ function mirrorWrite(text, params) {
   });
 }
 
-module.exports = { mirrorWrite };
+// Fire-and-forget, same contract as mirrorWrite(): never awaited by pg.js,
+// never throws. `statements` is an array of { text, params }.
+function mirrorTransaction(statements) {
+  if (!Array.isArray(statements) || !statements.length) return;
+  doMirrorTransaction(statements).catch((err) => {
+    console.error("Unexpected error in backup mirror (transaction):", err.message);
+  });
+}
+
+module.exports = { mirrorWrite, mirrorTransaction, getMirrorStatus };

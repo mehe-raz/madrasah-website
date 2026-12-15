@@ -18,6 +18,7 @@
 const express = require("express");
 const { z } = require("zod");
 const db = require("../db");
+const { deleteToBin } = require("../lib/recycleBin");
 const { requirePermission } = require("../middleware/rbac");
 const { requirePlanFeature } = require("../middleware/planGate");
 const { validate } = require("../middleware/validate");
@@ -93,7 +94,7 @@ router.put("/:id", validate(contactUpdateSchema), async (req, res) => {
 
 router.delete("/:id", async (req, res) => {
   const id = Number(req.params.id);
-  await db.run("DELETE FROM sms_contacts WHERE id = $1", [id]);
+  await deleteToBin("sms_contact", id, req.user);
   res.json({ ok: true });
 });
 

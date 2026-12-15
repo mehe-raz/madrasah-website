@@ -2,6 +2,7 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const { cloudinary, configureOnce, isConfigured } = require("../lib/cloudinary");
 const { canAccess } = require("../middleware/rbac");
+const { validateUpload } = require("../lib/uploadValidation");
 
 const router = express.Router();
 
@@ -47,14 +48,16 @@ router.post("/", uploadLimiter, async (req, res) => {
   const info = dataUrlInfo(dataUrl);
   if (!info) return res.status(400).json({ error: "A base64 data URL is required" });
 
-  const allowed = info.mime.startsWith("image/") || info.mime === "application/pdf";
-  if (!allowed) return res.status(400).json({ error: "Only images or PDF files are allowed" });
+  // Decided from the file's own bytes, not the client-declared MIME text
+  // (docs/MOBILE_SECURITY_REPORT.md #৪) — rejects SVG and mislabelled files.
+  const check = validateUpload(info.mime, info.base64);
+  if (!check.ok) return res.status(400).json({ error: check.error });
   if (info.bytes > MAX_BYTES) return res.status(400).json({ error: "File must be 1MB or smaller" });
 
   configureOnce();
 
   try {
-    const isImage = info.mime !== "application/pdf";
+    const isImage = check.isImage;
     const result = await cloudinary.uploader.upload(dataUrl, {
       folder: `madrasah/${folderName.replace(/[^a-zA-Z0-9_-]/g, "") || "misc"}`,
       resource_type: isImage ? "image" : "raw",

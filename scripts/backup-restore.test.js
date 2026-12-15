@@ -136,7 +136,17 @@ function countsEqual(a, b) {
 // This repairs every table's sequence to start after its current max id —
 // safe to call any time, and needed once after db.init() and again after
 // each restore in this script.
-const TABLES_WITH_ID = BACKUP_TABLES.filter((t) => t !== "settings");
+// Tables with no `id` column (text key or composite primary key) — pg_get_serial_sequence()
+// throws for them, so they must be skipped here (backup.js's resetIdentitySequence does the same).
+const TABLES_WITHOUT_ID = [
+  "settings",
+  "receipt_counters",
+  "notification_reads",
+  "guardian_students",
+  "class_shifts",
+  "class_post_reads",
+];
+const TABLES_WITH_ID = BACKUP_TABLES.filter((t) => !TABLES_WITHOUT_ID.includes(t));
 async function fixIdentitySequences() {
   for (const table of TABLES_WITH_ID) {
     await db.run(
@@ -333,6 +343,26 @@ async function run() {
     const afterDriveStyle = await db.get(`SELECT value FROM settings WHERE key = $1`, [GOOGLE_DRIVE_AUTH_KEY]);
     ok("Google Drive connection IS restored when not stripped", Boolean(afterDriveStyle));
 
+    // Company-side restore: the institution's CURRENT Drive connection must
+    // survive, and the backup's own (older) one must not replace it.
+    const currentConn = JSON.stringify({ [`${MARK}_currentToken`]: "current-refresh-token" });
+    await db.run(
+      `INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [GOOGLE_DRIVE_AUTH_KEY, currentConn]
+    );
+    const keepReport = await restoreJsonBackup(driveBackupData, {
+      selectedTables: ["settings"],
+      keepCurrentGoogleDriveAuth: true,
+    });
+    ok("company-style restore reports the current Drive connection was kept", keepReport.googleDriveAuthKept === true);
+    ok("company-style restore does not warn about a lost Drive connection", keepReport.googleDriveAuthStripped === false);
+    const afterKeep = await db.get(`SELECT value FROM settings WHERE key = $1`, [GOOGLE_DRIVE_AUTH_KEY]);
+    ok(
+      "company-style restore keeps TODAY's Drive connection, not the backup's old one",
+      afterKeep?.value === currentConn,
+      `actual=${afterKeep?.value}`
+    );
+
     // Put the test DB's real Drive-connection row back the way it was.
     if (originalDriveAuthRow) {
       await db.run(
@@ -391,6 +421,40 @@ async function run() {
     ok("exactly one concurrent restore call succeeded", succeeded === 1, `succeeded=${succeeded}`);
     ok("the other concurrent call was refused as locked, not run", lockRejected);
     await fixIdentitySequences();
+  }
+
+  // ধাপ ৪-গ: the monthly restore test must (a) pass on a healthy copy, (b) catch a
+  // broken one, and (c) NEVER change live data or leave its scratch schema behind.
+  console.log("\n--- Monthly restore test (ধাপ ৪-গ) ---");
+  {
+    const restoreTest = require(path.join(__dirname, "..", "server", "src", "lib", "restoreTest"));
+    const restoreTestHealth = require(path.join(__dirname, "..", "server", "src", "lib", "restoreTestHealth"));
+    const spec = { format: "madrasah-pg-json", requiredTables: ["users", "students", "settings"], tables: BACKUP_TABLES };
+    const leftoverSchemas = async () =>
+      (await db.get(`SELECT COUNT(*)::int AS c FROM information_schema.schemata WHERE schema_name LIKE 'rt\\_%'`)).c;
+
+    await db.run(`UPDATE settings SET value = $1 WHERE key = $2`, [`rt-${Date.now()}`, `${MARK}_setting`]);
+    const snapshotFile = await createBackup();
+    const doc = JSON.parse(fs.readFileSync(snapshotFile.localPath, "utf8"));
+    const before = await tableCounts();
+
+    const inspected = restoreTestHealth.inspectSnapshot(doc, spec);
+    ok("a healthy copy passes the document check", inspected.ok, inspected.problems.join("; "));
+
+    const good = await restoreTest.scratchRestore(doc, inspected.tables.map((t) => t.table));
+    ok("a healthy copy loads into the scratch schema with no problems", good.problems.length === 0, good.problems.join("; "));
+    ok("the live data is untouched after the test", countsEqual(before, await tableCounts()));
+    ok("no scratch schema is left behind", (await leftoverSchemas()) === 0);
+
+    // Break the copy: a student without its required name.
+    const bad = JSON.parse(JSON.stringify(doc));
+    const victim = bad.tables.students[0] || { id: 999999, roll: "X-1" };
+    bad.tables.students = [{ ...victim, name: null }];
+    bad.counts.students = 1;
+    const badRun = await restoreTest.scratchRestore(bad, ["students"]);
+    ok("a copy that cannot be restored is reported", badRun.problems.some((m) => m.startsWith("students")), badRun.problems.join("; "));
+    ok("live data is still untouched after a failing test", countsEqual(before, await tableCounts()));
+    ok("no scratch schema is left behind after a failing test", (await leftoverSchemas()) === 0);
   }
 
   console.log("\nCleaning up test rows...");

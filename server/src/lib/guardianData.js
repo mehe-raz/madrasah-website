@@ -12,6 +12,7 @@
 // in the URL.
 // ============================================================================
 
+const { bdDate } = require("./bdTime");
 const db = require("./../db");
 const { attachRanksAndSubjectGpa } = require("./results");
 
@@ -52,7 +53,7 @@ async function activeChildrenForGuardian(guardianId) {
 // picking a range first.
 async function attendanceHistoryForStudent(guardianId, studentId, { month } = {}) {
   await assertGuardianOwnsStudent(guardianId, studentId);
-  const m = /^\d{4}-\d{2}$/.test(month || "") ? month : new Date().toISOString().slice(0, 7);
+  const m = /^\d{4}-\d{2}$/.test(month || "") ? month : bdDate().slice(0, 7);
   const rows = await db.all(
     `SELECT date, status FROM attendance
      WHERE "studentId" = $1 AND date >= $2 AND date < to_char((($2 || '-01')::date + interval '1 month'), 'YYYY-MM-DD')
@@ -92,7 +93,7 @@ async function publishedResultsForStudent(guardianId, studentId) {
 // per-child summary card — deliberately today only, not a count, since the
 // full history lives on the attendance page.
 async function todayAttendanceForStudent(studentId) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = bdDate();
   const row = await db.get(`SELECT status FROM attendance WHERE "studentId" = $1 AND date = $2`, [studentId, today]);
   return row ? row.status : null;
 }
@@ -104,7 +105,7 @@ async function todayAttendanceForStudent(studentId) {
 // null, same as the single-student version).
 async function todayAttendanceForStudents(studentIds) {
   if (!studentIds || studentIds.length === 0) return new Map();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = bdDate();
   const rows = await db.all(
     `SELECT "studentId", status FROM attendance WHERE "studentId" = ANY($1) AND date = $2`,
     [studentIds, today]

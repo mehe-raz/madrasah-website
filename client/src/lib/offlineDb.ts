@@ -13,6 +13,8 @@
  * new offline-capable screen later never requires a schema change here.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import { getOfflineOwner } from "./offlineSession";
+import { isSuperseded, needsNewRequestId, sortOldestFirst, withoutBase } from "./syncPolicy";
 
 export type OutboxStatus = "pending" | "syncing" | "failed";
 
@@ -26,6 +28,17 @@ export interface OutboxEntry {
   createdAt: string;
   status: OutboxStatus;
   lastError?: string;
+  /** HTTP status of the last attempt that reached the server. */
+  lastStatus?: number;
+  /** Who queued it ("staff:<id>" / "guardian:<id>", see offlineSession.ts).
+   *  Missing on entries queued before this field existed — those stay
+   *  visible to whoever is logged in, exactly as before. */
+  ownerKey?: string;
+}
+
+/** An entry is visible/flushable only for the logged-in user who queued it. */
+function isMine(entry: OutboxEntry): boolean {
+  return !entry.ownerKey || entry.ownerKey === getOfflineOwner();
 }
 
 interface OfflineDBSchema extends DBSchema {
@@ -58,30 +71,32 @@ export async function enqueueOutboxEntry(
   entry: Pick<OutboxEntry, "clientRequestId" | "path" | "method" | "body">
 ): Promise<OutboxEntry> {
   const db = await getDb();
-  const full: OutboxEntry = { ...entry, status: "pending", createdAt: new Date().toISOString() };
+  const ownerKey = getOfflineOwner() ?? undefined;
+  const full: OutboxEntry = { ...entry, status: "pending", createdAt: new Date().toISOString(), ownerKey };
   await db.put("outbox", full);
   return full;
 }
 
 export async function getPendingOutboxEntries(): Promise<OutboxEntry[]> {
   const db = await getDb();
-  return db.getAllFromIndex("outbox", "by-status", "pending");
+  return (await db.getAllFromIndex("outbox", "by-status", "pending")).filter(isMine);
 }
 
 export async function getAllOutboxEntries(): Promise<OutboxEntry[]> {
   const db = await getDb();
-  return db.getAll("outbox");
+  return (await db.getAll("outbox")).filter(isMine);
 }
 
 export async function updateOutboxEntryStatus(
   clientRequestId: string,
   status: OutboxStatus,
-  lastError?: string
+  lastError?: string,
+  lastStatus?: number
 ): Promise<void> {
   const db = await getDb();
   const existing = await db.get("outbox", clientRequestId);
   if (!existing) return;
-  await db.put("outbox", { ...existing, status, lastError });
+  await db.put("outbox", { ...existing, status, lastError, lastStatus });
 }
 
 export async function removeOutboxEntry(clientRequestId: string): Promise<void> {
@@ -89,9 +104,44 @@ export async function removeOutboxEntry(clientRequestId: string): Promise<void> 
   await db.delete("outbox", clientRequestId);
 }
 
+/** Everything still waiting to be sent, oldest first. Includes "syncing": an
+ *  app closed in the middle of a send leaves that status behind. */
+export async function getUnsentOutboxEntries(): Promise<OutboxEntry[]> {
+  return sortOldestFirst((await getAllOutboxEntries()).filter((e) => e.status !== "failed"));
+}
+
 export async function countPendingOutboxEntries(): Promise<number> {
-  const pending = await getPendingOutboxEntries();
-  return pending.length;
+  return (await getUnsentOutboxEntries()).length;
+}
+
+export async function countFailedOutboxEntries(): Promise<number> {
+  return (await getAllOutboxEntries()).filter((e) => e.status === "failed").length;
+}
+
+/** Puts a failed entry back in the queue (see needsNewRequestId). */
+export async function requeueOutboxEntry(clientRequestId: string, newId: string): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction("outbox", "readwrite");
+  const existing = await tx.store.get(clientRequestId);
+  if (existing && existing.status === "failed") {
+    const id = needsNewRequestId(existing.lastStatus) ? newId : clientRequestId;
+    if (id !== clientRequestId) await tx.store.delete(clientRequestId);
+    await tx.store.put({ ...existing, clientRequestId: id, status: "pending", lastError: undefined, lastStatus: undefined });
+  }
+  await tx.done;
+}
+
+/** Drops older queued attendance sheets that a just-saved one fully covers. */
+export async function removeSupersededEntries(
+  path: string,
+  savedBody: unknown,
+  savedCreatedAt: string
+): Promise<void> {
+  for (const e of await getAllOutboxEntries()) {
+    if (e.path === path && e.createdAt < savedCreatedAt && isSuperseded(path, e.body, savedBody)) {
+      await removeOutboxEntry(e.clientRequestId);
+    }
+  }
 }
 
 /**
@@ -103,4 +153,31 @@ export async function countPendingOutboxEntries(): Promise<number> {
 export async function getOutboxEntriesFor(path: string, method: string): Promise<OutboxEntry[]> {
   const all = await getAllOutboxEntries();
   return all.filter((entry) => entry.path === path && entry.method === method);
+}
+
+/** The unsent edit of the same record, if one is waiting (not mid-send). */
+export async function findPendingEdit(path: string, method: string): Promise<OutboxEntry | undefined> {
+  return (await getOutboxEntriesFor(path, method)).find((e) => e.status === "pending");
+}
+
+/**
+ * "Keep my change" after an edit conflict: queue the same edit again without
+ * the base check (so it overwrites what the other person saved), under a new id.
+ */
+export async function forceOutboxEntry(clientRequestId: string, newId: string): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction("outbox", "readwrite");
+  const existing = await tx.store.get(clientRequestId);
+  if (existing && existing.status === "failed") {
+    await tx.store.delete(clientRequestId);
+    await tx.store.put({
+      ...existing,
+      clientRequestId: newId,
+      body: withoutBase(existing.body),
+      status: "pending",
+      lastError: undefined,
+      lastStatus: undefined,
+    });
+  }
+  await tx.done;
 }

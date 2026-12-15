@@ -11,6 +11,8 @@ const { idempotent } = require("../middleware/idempotency");
 // join so the "no shift assigned" fallback stays defined in exactly one
 // place (attendanceSchedule.js), same as Phase 4's devicePunch.js usage.
 const { resolveShiftForClass, lateMinutesFor } = require("../lib/attendanceSchedule");
+const { bdDate } = require("../lib/bdTime");
+const { markAbsenteesSafely } = require("../lib/autoAbsent");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
@@ -25,18 +27,19 @@ router.use(attachTeacherClasses);
 const OUT_OF_SCOPE_ERROR = "আপনার নির্ধারিত ক্লাসের বাইরের শিক্ষার্থীর উপস্থিতি সংরক্ষণ করা যাবে না";
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return bdDate();
 }
 
 router.get("/", async (req, res) => {
   const date = req.query.date || today();
+  if (date === today()) await markAbsenteesSafely();
   const dept = req.query.dept;
 
   if (req.teacherClasses && req.teacherClasses.length === 0) {
     return res.json({ date, dept: dept || "সব", students: [] });
   }
 
-  let sql = `SELECT s.*, COALESCE(a.status, 'উপস্থিত') as att, a."entryTime", a."exitTime"
+  let sql = `SELECT s.*, COALESCE(a.status, '') as att, a."entryTime", a."exitTime"
        FROM students s
        LEFT JOIN attendance a ON a."studentId" = s.id AND a.date = $1
        WHERE s.status = 'Active'`;

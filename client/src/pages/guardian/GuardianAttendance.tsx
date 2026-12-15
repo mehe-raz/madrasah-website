@@ -1,12 +1,9 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { api } from "../../lib/api";
+import { currentMonthInDhaka as currentMonth } from "../../lib/dhakaDate";
 import type { GuardianShellContext } from "../../components/GuardianShell";
 import type { GuardianAttendanceResponse } from "../../types";
-
-function currentMonth() {
-  return new Date().toISOString().slice(0, 7);
-}
 
 const statusBadgeClass = (status: string) => {
   if (status === "উপস্থিত") return "guardian-status-badge--present";

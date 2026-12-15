@@ -1,31 +1,18 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Line,
-  LineChart,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { StatCard } from "../components/StatCard";
 import { PrayerTimesWidget } from "../components/PrayerTimesWidget";
 import { Icons, type IconKey } from "../lib/icons";
-import { PIE_COLORS } from "../theme/colors";
 import { C } from "../theme/colors";
 import { api } from "../lib/api";
 import { fmt } from "../lib/fmt";
-import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/AppSettingsContext";
 import { canAccess } from "../lib/permissions";
 import type { Camera, DashboardData, DeleteRequest } from "../types";
+
+// recharts (~ভারী `charts` chunk) শুধু চার্ট দেখানোর সময় লোড হয়, পেজ খোলার সময় নয়।
+const DashboardCharts = lazy(() => import("./DashboardCharts"));
 
 const EMPTY_DASHBOARD: DashboardData = {
   stats: {
@@ -58,7 +45,6 @@ export function Dashboard() {
   const [loadError, setLoadError] = useState(false);
   const [deleteRequests, setDeleteRequests] = useState<DeleteRequest[]>([]);
   const [cameras, setCameras] = useState<Camera[]>([]);
-  const isMobile = useMediaQuery("(max-width: 768px)");
   const canSeeCameras = !!user && canAccess(user.role, "cameras");
   const canApproveDeletes = user?.role === "Super Admin" || user?.role === "Admin";
   const requestTypeLabel = (type: DeleteRequest["entityType"]) =>
@@ -142,67 +128,13 @@ export function Dashboard() {
         <StatCard label={t.dashboard.todayAttendance} value={stats.attendance} icon="attendance" color={C.violet} sub={`${stats.attendancePct}%`} />
       </div>
 
-      <div
-        className="charts-row"
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-          gap: 16,
-          marginBottom: 20,
-        }}
-      >
-        <div style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 20 }}>
-          <h3 style={{ fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 16 }}>{t.dashboard.incomeExpenseMonthly}</h3>
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={data.incomeData} barSize={12}>
-              <CartesianGrid strokeDasharray="3 3" stroke={C.border} />
-              <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => Number(v) / 1000 + "k"} />
-              <Tooltip formatter={(v) => "৳" + Number(v).toLocaleString()} />
-              <Bar dataKey="income" name={t.dashboard.income} fill={C.teal} radius={[4, 4, 0, 0]} />
-              <Bar dataKey="expense" name={t.dashboard.expense} fill={C.rose} radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 20 }}>
-          <h3 style={{ fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 16 }}>{t.dashboard.studentsByDepartment}</h3>
-          <ResponsiveContainer width="100%" height={200}>
-            <PieChart>
-              <Pie
-                data={data.deptData}
-                cx="50%"
-                cy="50%"
-                outerRadius={isMobile ? 60 : 75}
-                dataKey="value"
-                label={({ name, value }) => `${name}: ${value}`}
-                labelLine={false}
-                fontSize={11}
-              >
-                {data.deptData.map((_, i) => (
-                  <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-                ))}
-              </Pie>
-              <Tooltip />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      <div style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 20, marginBottom: 20 }}>
-        <h3 style={{ fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 16 }}>{t.dashboard.weeklyAttendance}</h3>
-        <ResponsiveContainer width="100%" height={160}>
-          <LineChart data={data.attendanceData}>
-            <CartesianGrid strokeDasharray="3 3" stroke={C.border} />
-            <XAxis dataKey="day" tick={{ fontSize: 11 }} />
-            <YAxis tick={{ fontSize: 11 }} />
-            <Tooltip />
-            <Line type="monotone" dataKey="present" name={t.dashboard.present} stroke={C.emerald} strokeWidth={2} dot={{ r: 4 }} />
-            <Line type="monotone" dataKey="absent" name={t.dashboard.absent} stroke={C.rose} strokeWidth={2} dot={{ r: 4 }} />
-            <Line type="monotone" dataKey="late" name={t.attendance.late} stroke={C.amber} strokeWidth={2} dot={{ r: 4 }} />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
+      <Suspense fallback={<div className="dash-chart-card dash-chart-card--placeholder" aria-hidden="true" />}>
+        <DashboardCharts
+          incomeData={data.incomeData}
+          deptData={data.deptData}
+          attendanceData={data.attendanceData}
+        />
+      </Suspense>
 
       <div style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 20 }}>
         <h3 style={{ fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 14 }}>{t.dashboard.recentActivity}</h3>

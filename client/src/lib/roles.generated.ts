@@ -23,7 +23,9 @@ export const ROLE_PERMISSIONS = {
     "staff",
     "staffAttendance",
     "shifts",
-    "cameras"
+    "cameras",
+    "gate",
+    "gatePass"
   ],
   "Accountant": [
     "dashboard",
@@ -35,7 +37,8 @@ export const ROLE_PERMISSIONS = {
     "attendance",
     "hifz",
     "results",
-    "assignments"
+    "assignments",
+    "gatePass"
   ],
   "Hostel Manager": [
     "dashboard",
@@ -82,5 +85,7 @@ export const ROUTE_PERMISSION = {
   "/api/guardian-reminders": "settings",
   "/api/own-sms-gateway": "settings",
   "/api/sms-contacts": "settings",
-  "/api/cameras": "cameras"
+  "/api/cameras": "cameras",
+  "/api/gate": "gate",
+  "/api/gate-passes": "gatePass"
 } as const;

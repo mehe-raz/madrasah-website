@@ -3,10 +3,18 @@ const { google } = require("googleapis");
 const jwt = require("jsonwebtoken");
 const db = require("../db");
 const { JWT_SECRET } = require("../middleware/auth");
+const { selectBackupsToKeep } = require("./backupRetention");
 
 // Settings-table key used to persist the connection (refresh token, folder, etc).
 // Follows the same pattern as backupConfig in routes/backup.js.
-const CONFIG_KEY = "googleDriveAuth";
+//
+// Two independent connections ("slots") are supported so a single Google
+// account problem (blocked, expired token, file deleted by mistake) can never
+// leave the institution without an off-site copy: "primary" keeps the original
+// key (so existing installs keep working untouched), "secondary" is new.
+const SLOT_KEYS = { primary: "googleDriveAuth", secondary: "googleDriveAuth2" };
+const SLOTS = Object.keys(SLOT_KEYS);
+const CONFIG_KEY = SLOT_KEYS.primary; // legacy alias
 const FOLDER_NAME = "Madrasah ERP Backups";
 const STATE_PURPOSE = "google-drive-oauth";
 
@@ -18,6 +26,10 @@ const SCOPES = [
   "https://www.googleapis.com/auth/drive.file",
   "https://www.googleapis.com/auth/userinfo.email",
 ];
+
+function normalizeSlot(slot) {
+  return SLOT_KEYS[slot] ? slot : "primary";
+}
 
 function isConfigured() {
   return Boolean(
@@ -49,8 +61,8 @@ function defaultAuthState() {
   };
 }
 
-async function getAuthState() {
-  const row = await db.get("SELECT value FROM settings WHERE key = $1", [CONFIG_KEY]);
+async function getAuthState(slot = "primary") {
+  const row = await db.get("SELECT value FROM settings WHERE key = $1", [SLOT_KEYS[normalizeSlot(slot)]]);
   if (!row) return defaultAuthState();
   try {
     return { ...defaultAuthState(), ...JSON.parse(row.value) };
@@ -59,12 +71,12 @@ async function getAuthState() {
   }
 }
 
-async function saveAuthState(patch) {
-  const current = await getAuthState();
+async function saveAuthState(patch, slot = "primary") {
+  const current = await getAuthState(slot);
   const next = { ...current, ...patch };
   await db.run(
     "INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-    [CONFIG_KEY, JSON.stringify(next)]
+    [SLOT_KEYS[normalizeSlot(slot)], JSON.stringify(next)]
   );
   return next;
 }
@@ -79,9 +91,15 @@ async function saveAuthState(patch) {
 // tenant's schema to save the connection into. Signing both into the token
 // (rather than trusting query params on the callback) means neither can be
 // tampered with to build an open redirect or write into the wrong tenant.
-function buildStateToken(userId, origin, institutionCode) {
+function buildStateToken(userId, origin, institutionCode, slot = "primary") {
   return jwt.sign(
-    { uid: userId, purpose: STATE_PURPOSE, origin: origin || "", institutionCode: institutionCode || "" },
+    {
+      uid: userId,
+      purpose: STATE_PURPOSE,
+      origin: origin || "",
+      institutionCode: institutionCode || "",
+      slot: normalizeSlot(slot),
+    },
     JWT_SECRET,
     { expiresIn: "10m" }
   );
@@ -110,7 +128,7 @@ function verifyStateToken(state, userId) {
   return payload;
 }
 
-function getAuthUrl(userId, returnOrigin, institutionCode) {
+function getAuthUrl(userId, returnOrigin, institutionCode, slot = "primary") {
   const client = createOAuthClient();
   return client.generateAuthUrl({
     access_type: "offline",
@@ -118,7 +136,7 @@ function getAuthUrl(userId, returnOrigin, institutionCode) {
     // even if this user authorized the app once before.
     prompt: "consent",
     scope: SCOPES,
-    state: buildStateToken(userId, returnOrigin, institutionCode),
+    state: buildStateToken(userId, returnOrigin, institutionCode, slot),
   });
 }
 
@@ -150,7 +168,8 @@ async function ensureFolder(drive, existingFolderId) {
 }
 
 async function handleCallback(code, state, userId) {
-  verifyStateToken(state, userId);
+  const statePayload = verifyStateToken(state, userId);
+  const slot = normalizeSlot(statePayload.slot);
   const client = createOAuthClient();
   const { tokens } = await client.getToken(code);
   if (!tokens.refresh_token) {
@@ -162,6 +181,21 @@ async function handleCallback(code, state, userId) {
 
   const oauth2 = google.oauth2({ version: "v2", auth: client });
   const { data: profile } = await oauth2.userinfo.get();
+
+  // The whole point of the second slot is surviving one account's failure —
+  // connecting the SAME Google account twice would defeat that silently.
+  const otherSlot = SLOTS.find((x) => x !== slot);
+  const other = await getAuthState(otherSlot);
+  if (
+    other.connected &&
+    other.accountEmail &&
+    profile.email &&
+    other.accountEmail.toLowerCase() === String(profile.email).toLowerCase()
+  ) {
+    throw new Error(
+      `${profile.email} ইতিমধ্যে অন্য স্লটে সংযুক্ত আছে। নিরাপত্তার জন্য দুটো আলাদা Google অ্যাকাউন্ট ব্যবহার করুন।`
+    );
+  }
 
   const drive = google.drive({ version: "v3", auth: client });
   const folder = await ensureFolder(drive, null);
@@ -175,20 +209,21 @@ async function handleCallback(code, state, userId) {
     connectedAt: new Date().toISOString(),
     lastUploadAt: "",
     lastUploadError: "",
-  });
+  }, slot);
 }
 
-async function getDriveClient() {
-  const state = await getAuthState();
+async function getDriveClient(slot = "primary") {
+  const state = await getAuthState(slot);
   if (!state.connected || !state.refreshToken) return null;
   const client = createOAuthClient();
   client.setCredentials({ refresh_token: state.refreshToken });
   return { client, drive: google.drive({ version: "v3", auth: client }), state };
 }
 
-async function getStatus() {
-  const state = await getAuthState();
+async function getStatus(slot = "primary") {
+  const state = await getAuthState(slot);
   return {
+    slot: normalizeSlot(slot),
     configured: isConfigured(),
     connected: Boolean(state.connected),
     accountEmail: state.accountEmail || "",
@@ -199,8 +234,15 @@ async function getStatus() {
   };
 }
 
-async function disconnect() {
-  const state = await getAuthState();
+// Both slots at once: { primary, secondary }, each shaped like getStatus().
+async function getAllStatus() {
+  const out = {};
+  for (const slot of SLOTS) out[slot] = await getStatus(slot);
+  return out;
+}
+
+async function disconnect(slot = "primary") {
+  const state = await getAuthState(slot);
   if (state.refreshToken) {
     try {
       const client = createOAuthClient();
@@ -209,20 +251,20 @@ async function disconnect() {
       console.warn("Google Drive token revoke failed:", err.message);
     }
   }
-  await saveAuthState(defaultAuthState());
+  await saveAuthState(defaultAuthState(), slot);
 }
 
 // Uploads a backup file to the app's Drive folder. No-ops (returns null)
 // when Google Drive isn't connected, so callers can treat it the same way
 // the existing local-folder destinations are treated (best-effort).
-async function uploadBackupFile(localPath, filename, mimeType) {
-  const conn = await getDriveClient();
+async function uploadBackupFile(localPath, filename, mimeType, slot = "primary") {
+  const conn = await getDriveClient(slot);
   if (!conn) return null;
 
   try {
     const folder = await ensureFolder(conn.drive, conn.state.folderId);
     if (folder.id !== conn.state.folderId || folder.webViewLink !== conn.state.folderLink) {
-      await saveAuthState({ folderId: folder.id, folderLink: folder.webViewLink });
+      await saveAuthState({ folderId: folder.id, folderLink: folder.webViewLink }, slot);
     }
 
     const res = await conn.drive.files.create({
@@ -230,25 +272,21 @@ async function uploadBackupFile(localPath, filename, mimeType) {
       media: { mimeType, body: fs.createReadStream(localPath) },
       fields: "id, webViewLink",
     });
-    await saveAuthState({ lastUploadAt: new Date().toISOString(), lastUploadError: "" });
+    await saveAuthState({ lastUploadAt: new Date().toISOString(), lastUploadError: "" }, slot);
     return res.data;
   } catch (err) {
-    await saveAuthState({ lastUploadError: err.message || String(err) });
+    await saveAuthState({ lastUploadError: err.message || String(err) }, slot);
     throw err;
   }
 }
 
-// Deletes the oldest files in the app's Drive folder beyond `keepCount`,
-// newest-first. Drive itself never rotates on its own the way the local
-// backups/ folder does (see keepLocalCopies in routes/backup.js) — without
-// this, every backup that DOES contain new data would just pile up in Drive
-// forever. No-ops if Drive isn't connected or keepCount isn't a usable
-// number, and never throws (called as a best-effort step right after a
-// successful upload, same spirit as uploadBackupFile itself).
-async function pruneOldBackups(keepCount) {
-  const conn = await getDriveClient();
+// Applies selectBackupsToKeep to the slot's Drive folder. Drive never rotates
+// on its own — without this every backup with new data would pile up forever.
+// No-ops if the slot isn't connected, and never throws (called as a
+// best-effort step right after a successful upload).
+async function pruneOldBackups(keepRecent, keepMonthly = 12, slot = "primary") {
+  const conn = await getDriveClient(slot);
   if (!conn) return;
-  const keep = Math.max(1, Number(keepCount) || 14);
 
   try {
     const folder = await ensureFolder(conn.drive, conn.state.folderId);
@@ -259,9 +297,8 @@ async function pruneOldBackups(keepCount) {
       pageSize: 1000,
       spaces: "drive",
     });
-    const files = res.data.files || [];
-    const toDelete = files.slice(keep);
-    for (const f of toDelete) {
+    const { remove } = selectBackupsToKeep(res.data.files || [], keepRecent, keepMonthly);
+    for (const f of remove) {
       try {
         await conn.drive.files.delete({ fileId: f.id });
       } catch (err) {
@@ -276,13 +313,13 @@ async function pruneOldBackups(keepCount) {
 // Lists backup files sitting in the app's Drive folder, newest first, with
 // size and created date so the UI can show something like WhatsApp's
 // "last backed up X, size Y" list. Returns [] when Drive isn't connected.
-async function listBackupFiles() {
-  const conn = await getDriveClient();
+async function listBackupFiles(slot = "primary") {
+  const conn = await getDriveClient(slot);
   if (!conn) return [];
 
   const folder = await ensureFolder(conn.drive, conn.state.folderId);
   if (folder.id !== conn.state.folderId || folder.webViewLink !== conn.state.folderLink) {
-    await saveAuthState({ folderId: folder.id, folderLink: folder.webViewLink });
+    await saveAuthState({ folderId: folder.id, folderLink: folder.webViewLink }, slot);
   }
 
   const res = await conn.drive.files.list({
@@ -302,8 +339,8 @@ async function listBackupFiles() {
 
 // Downloads a single backup file's raw content by its Drive file id, so it
 // can be fed into the same restore logic used for a manually uploaded file.
-async function downloadBackupFile(fileId) {
-  const conn = await getDriveClient();
+async function downloadBackupFile(fileId, slot = "primary") {
+  const conn = await getDriveClient(slot);
   if (!conn) throw new Error("Google Drive is not connected");
 
   const res = await conn.drive.files.get(
@@ -314,6 +351,11 @@ async function downloadBackupFile(fileId) {
 }
 
 module.exports = {
+  SLOTS,
+  SLOT_KEYS,
+  normalizeSlot,
+  selectBackupsToKeep,
+  getAllStatus,
   isConfigured,
   getAuthUrl,
   decodeState,

@@ -9,11 +9,12 @@ const {
   saveSubjectForClass,
   setPublished,
   setPublishedBatch,
-  deleteResult,
   attachRanksAndSubjectGpa,
 } = require("../lib/results");
 const { recordAudit } = require("../lib/auditLog");
+const { deleteToBin } = require("../lib/recycleBin");
 const { validate } = require("../middleware/validate");
+const { idempotent } = require("../middleware/idempotency");
 const { resultSaveSchema, resultSubjectBatchSchema, resultPublishBatchSchema } = require("../lib/financeSchemas");
 const { sendGuardianSms } = require("../lib/guardianSms");
 const { notifyGuardians } = require("../lib/guardianPush");
@@ -169,7 +170,7 @@ router.post("/", validate(resultSaveSchema), async (req, res) => {
   }
 });
 
-router.post("/subject-batch", validate(resultSubjectBatchSchema), async (req, res) => {
+router.post("/subject-batch", validate(resultSubjectBatchSchema), idempotent(async (req, res) => {
   try {
     if (req.teacherClasses && !req.teacherClasses.includes(req.body.class)) {
       return res.status(403).json({ error: OUT_OF_SCOPE_ERROR });
@@ -195,7 +196,7 @@ router.post("/subject-batch", validate(resultSubjectBatchSchema), async (req, re
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message || "Save failed" });
   }
-});
+}));
 
 // Printable রেজাল্ট শীট (result sheet) data for one result row: subject-wise
 // GPA + মেধাস্থান (merit position) and the overall merit position, computed
@@ -253,7 +254,7 @@ router.delete("/:id", async (req, res) => {
   if (req.teacherClasses && !req.teacherClasses.includes(existing.class)) {
     return res.status(403).json({ error: OUT_OF_SCOPE_ERROR });
   }
-  await deleteResult(req.params.id);
+  await deleteToBin("result", existing.id, req.user);
   await recordAudit({
     action: "result.deleted",
     actor: req.user,

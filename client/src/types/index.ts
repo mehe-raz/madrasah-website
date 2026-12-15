@@ -127,12 +127,72 @@ export interface BackupConfig {
   intervalHours: number;
   keepLocalCopies: number;
   keepDriveCopies: number;
+  keepMonthlyDriveCopies?: number;
   destinations: string[];
   lastRunAt?: string;
   driveEncryptionEnabled?: boolean;
+  // Server-maintained (routes/backup.js) — read-only here; PUT /backup/config
+  // ignores whatever the client sends for these.
+  lastBackupSizeBytes?: number;
+  lastBackupTableCount?: number;
+  lastBackupRowCount?: number;
+  lastDriveStatus?: string;
+  lastDriveError?: string;
+  lastDrive2Status?: string;
+  lastDrive2Error?: string;
+  monitoringSince?: string;
+  lastStaleAlertAt?: string;
 }
 
+export type BackupHealthLevel = "green" | "yellow" | "red";
+
+// GET /api/backup/status — feeds the "ব্যাকআপ অবস্থা" card (BackupStatusCard.tsx).
+export interface BackupStatus {
+  level: BackupHealthLevel;
+  reasons: { level: BackupHealthLevel; code: string; message: string }[];
+  enabled: boolean;
+  intervalHours: number;
+  lastBackupAt: string;
+  lastBackupSizeBytes: number;
+  lastBackupTableCount: number;
+  lastBackupRowCount: number;
+  lastDriveStatus: string;
+  lastDriveError: string;
+  lastDrive2Status?: string;
+  lastDrive2Error?: string;
+  keepDriveCopies?: number;
+  keepMonthlyDriveCopies?: number;
+  drive: {
+    configured: boolean;
+    connected: boolean;
+    accountEmail: string;
+    lastUploadAt: string;
+    lastUploadError: string;
+  } | null;
+  // Second Google account (optional extra off-site copy).
+  drive2?: {
+    configured: boolean;
+    connected: boolean;
+    accountEmail: string;
+    lastUploadAt: string;
+    lastUploadError: string;
+  } | null;
+  mirror: {
+    configured: boolean;
+    failedOver: boolean;
+    consecutiveFailures: number;
+    lastFailureAt: string;
+    lastFailureReason: string;
+  };
+  lastDownload: { by: string; at: string; device: string } | null;
+  staleAfterHours: number;
+}
+
+// "primary" = original connection, "secondary" = optional second Google account.
+export type GoogleDriveSlot = "primary" | "secondary";
+
 export interface GoogleDriveStatus {
+  slot?: GoogleDriveSlot;
   configured: boolean;
   connected: boolean;
   accountEmail: string;
@@ -932,6 +992,9 @@ export interface KioskLatestPunchResponse {
 export type AttendanceDeviceProtocol = "push_adms" | "key_reader" | "pull_sdk";
 
 export interface AttendanceDevice {
+  kioskHideMeta?: boolean;
+  kioskFrom?: string;
+  kioskTo?: string;
   id: number;
   deviceId: string;
   name: string | null;
@@ -939,6 +1002,25 @@ export interface AttendanceDevice {
   active: boolean;
   protocol: AttendanceDeviceProtocol;
   createdAt: string;
+  // docs/GATE_ACCESS_PLAN.md, ভাগ ৫ — only on GET /attendance-devices.
+  lastSeenAt?: string | null;
+  connection?: DeviceConnection;
+  pendingCommands?: number;
+  failedCommands?: number;
+  lastError?: string | null;
+}
+
+export type DeviceConnection = "never" | "online" | "stale";
+
+export interface DeviceCommandRow {
+  id: number;
+  type: string;
+  status: "pending" | "sent" | "done" | "failed";
+  attempts: number;
+  createdAt: string;
+  sentAt: string | null;
+  doneAt: string | null;
+  error: string | null;
 }
 
 // Only ever returned once — at creation, POST / — never by GET /, same
@@ -1014,4 +1096,159 @@ export interface Camera {
   streamPath: string;
   active: boolean;
   createdAt: string;
+}
+
+// docs/GATE_ACCESS_PLAN.md, ভাগ ১ — gate rule book (routes/gate.js).
+// Day keys "0".."6" follow JavaScript's getDay(): 0 = Sunday … 6 = Saturday.
+export type GateMode = "always" | "scheduled" | "blocked";
+
+export interface GateWindow {
+  from: string; // 'HH:MM', Bangladesh time
+  to: string; // 'HH:MM'; earlier than `from` means the window crosses midnight
+}
+
+export interface GateSchedule {
+  days: Record<string, GateWindow[]>;
+  holidays: string[]; // 'YYYY-MM-DD'
+}
+
+export interface GateState {
+  open: boolean;
+  since: string | null;
+  byUserId: number | null;
+  autoCloseAt: string | null;
+}
+
+export interface GateRules {
+  schedule: GateSchedule;
+  staffDefault: "always" | "scheduled";
+  state: GateState;
+}
+
+// ভাগ ২ — GET /api/gate/status (routes/gate.js)
+export interface GateStatus {
+  state: GateState;
+  /** Open RIGHT NOW (a stale flag from an earlier day or past autoCloseAt counts as closed). */
+  isOpen: boolean;
+  todayHoliday: boolean;
+  todayWindows: GateWindow[];
+  nowBd: string; // 'HH:MM', Bangladesh time
+  /** ভাগ ৪ — machine command queue (device_commands). */
+  machine: {
+    pending: number;
+    failed: number;
+    lastFailed: { type: string; error: string | null; doneAt: string | null } | null;
+    devices: number;
+    lastSeenAt: string | null;
+    connection: DeviceConnection | "none";
+  };
+  alwaysAllowed: {
+    staff: { id: number; name: string; designation: string }[];
+    students: { id: number; name: string; class: string | null; roll: string | null }[];
+  };
+}
+
+// ভাগ ৩ — leave passes (routes/gatePasses.js)
+export interface GateLeavePass {
+  id: number;
+  studentId: number;
+  grantedByUserId: number | null;
+  grantedByName: string;
+  reason: string;
+  validFrom: string; // ISO UTC
+  validUntil: string; // ISO UTC
+  status: "active" | "expired" | "used" | "cancelled";
+  usedAt: string | null;
+  createdAt: string;
+  studentName?: string;
+  studentRoll?: string;
+  studentClass?: string;
+  /** Only on the create response. */
+  smsSent?: boolean;
+}
+
+export interface GateAccessRow {
+  id: number;
+  personType: "student" | "staff";
+  personId: number;
+  mode: GateMode;
+  updatedAt: string;
+  name: string | null;
+  class: string | null;
+  roll: string | null;
+  designation: string | null;
+}
+
+// docs/COMPANY_BACKUP_PLAN.md, ধাপ ৪-খ — রিসাইকেল বিন (server: routes/recycleBin.js).
+export type RecycleBinEntityType =
+  | "student"
+  | "user"
+  | "expense"
+  | "result"
+  | "income"
+  | "payment"
+  | "sms_contact"
+  | "class_post"
+  | "guardian_reminder";
+
+export interface RecycleBinItem {
+  id: number;
+  entityType: RecycleBinEntityType;
+  entityId: number;
+  label: string;
+  amount: number;
+  /** child rows saved with it, e.g. { attendance: 12 } */
+  summary: Record<string, number>;
+  deletedBy: number | null;
+  deletedByName: string;
+  deletedByRole: string;
+  deletedAt: string;
+  purgeAfter: string;
+  daysLeft: number;
+}
+
+export interface RecycleBinList {
+  retentionDays: number;
+  items: RecycleBinItem[];
+}
+
+export interface RecycleBinRestoreResult {
+  ok: boolean;
+  entityType: RecycleBinEntityType;
+  entityId: number;
+  label: string;
+  /** child tables whose rows could not all be put back: { table: count } */
+  skipped: Record<string, number>;
+}
+
+// প্রতিষ্ঠান → প্ল্যাটফর্ম সুপার অ্যাডমিন বার্তা (server: routes/support.js).
+export type SupportCategory = "data" | "billing" | "technical" | "other";
+export type SupportStatus = "open" | "answered" | "closed";
+
+export interface SupportThread {
+  id: number;
+  subject: string;
+  category: SupportCategory;
+  status: SupportStatus;
+  createdByName: string;
+  createdByRole: string;
+  createdAt: string;
+  lastMessageAt: string;
+  /** platform replies this institution has not opened yet */
+  institutionUnread: number;
+  /** only in the list: a short preview of the latest message */
+  lastBody?: string;
+}
+
+export interface SupportMessage {
+  id: number;
+  sender: "institution" | "platform";
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportThreadDetail {
+  thread: SupportThread;
+  messages: SupportMessage[];
 }

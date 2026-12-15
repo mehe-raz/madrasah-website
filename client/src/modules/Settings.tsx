@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { BackupStatusCard } from "../components/BackupStatusCard";
 import { HudSpinner } from "../components/HudSpinner";
 import { SkeletonRows } from "../components/Skeleton";
 import { Button, Input, Select } from "../components/ui";
@@ -8,7 +9,7 @@ import { api } from "../lib/api";
 import { addClassTreeNode, removeClassTreeNode, addSubject, editSubject, removeSubject, flattenClassTree } from "../lib/classTree";
 import { canBackup, canManageDomain, canManageShifts, canManageUsers } from "../lib/permissions";
 import { Icons } from "../lib/icons";
-import { USER_ROLES, type BackupConfig, type ClassShiftAssignment, type ClassTreeNode, type ClassTreeSubject, type GoogleDriveFile, type GoogleDriveStatus, type Settings as SettingsType, type Shift, type User } from "../types";
+import { USER_ROLES, type BackupConfig, type ClassShiftAssignment, type ClassTreeNode, type ClassTreeSubject, type GoogleDriveFile, type GoogleDriveSlot, type GoogleDriveStatus, type Settings as SettingsType, type Shift, type User } from "../types";
 
 type GuardianApprovalData = Awaited<ReturnType<typeof api.getPendingGuardianApprovals>>;
 
@@ -360,9 +361,13 @@ export function Settings() {
   const [driveConnecting, setDriveConnecting] = useState(false);
   const [driveFiles, setDriveFiles] = useState<GoogleDriveFile[] | null>(null);
   const [driveFilesLoading, setDriveFilesLoading] = useState(false);
+  // Second Google account (optional extra off-site copy) — same shape as above.
+  const [driveStatus2, setDriveStatus2] = useState<GoogleDriveStatus | null>(null);
+  const [driveFiles2, setDriveFiles2] = useState<GoogleDriveFile[] | null>(null);
+  const [driveFilesLoading2, setDriveFilesLoading2] = useState(false);
   const [restoringFileId, setRestoringFileId] = useState<string | null>(null);
   const [restorePreview, setRestorePreview] = useState<{
-    source: { kind: "file"; file: File } | { kind: "drive"; file: GoogleDriveFile };
+    source: { kind: "file"; file: File } | { kind: "drive"; file: GoogleDriveFile; slot: GoogleDriveSlot };
     exportedAt: string | null;
     backupCounts: Record<string, number>;
     currentCounts: Record<string, number>;
@@ -378,6 +383,8 @@ export function Settings() {
   const [editInfo, setEditInfo] = useState(false);
   const [editSystem, setEditSystem] = useState(false);
   const [editBackup, setEditBackup] = useState(false);
+  // Bumped after a manual backup / download so the "ব্যাকআপ অবস্থা" card reloads.
+  const [backupStatusRefresh, setBackupStatusRefresh] = useState(0);
   const [editUsers, setEditUsers] = useState(false);
   const [editGuardianApprovals, setEditGuardianApprovals] = useState(false);
   const [guardianApprovals, setGuardianApprovals] = useState<GuardianApprovalData>({ accounts: [], childLinks: [] });
@@ -505,15 +512,23 @@ export function Settings() {
     return "";
   })();
 
-  const refreshDriveStatus = () => api.getGoogleDriveStatus().then(setDriveStatus).catch(() => {});
-
-  const refreshDriveFiles = () => {
-    setDriveFilesLoading(true);
+  const refreshDriveStatus = () =>
     api
-      .listGoogleDriveFiles()
-      .then(setDriveFiles)
-      .catch(() => setDriveFiles([]))
-      .finally(() => setDriveFilesLoading(false));
+      .getGoogleDriveAccounts()
+      .then((accounts) => {
+        setDriveStatus(accounts.primary);
+        setDriveStatus2(accounts.secondary);
+      })
+      .catch(() => {});
+
+  const refreshDriveFiles = (slot: GoogleDriveSlot = "primary") => {
+    const secondary = slot === "secondary";
+    (secondary ? setDriveFilesLoading2 : setDriveFilesLoading)(true);
+    api
+      .listGoogleDriveFiles(slot)
+      .then(secondary ? setDriveFiles2 : setDriveFiles)
+      .catch(() => (secondary ? setDriveFiles2 : setDriveFiles)([]))
+      .finally(() => (secondary ? setDriveFilesLoading2 : setDriveFilesLoading)(false));
   };
 
   useEffect(() => {
@@ -655,8 +670,13 @@ export function Settings() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshDriveFiles() intentionally sets driveFilesLoading=true immediately; the rest of its state updates land after the request resolves
-    if (driveStatus?.connected) refreshDriveFiles();
+    if (driveStatus?.connected) refreshDriveFiles("primary");
   }, [driveStatus?.connected]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- same on-connect load as above, for the second account
+    if (driveStatus2?.connected) refreshDriveFiles("secondary");
+  }, [driveStatus2?.connected]);
 
   // After the Google OAuth redirect (routes/backup.js `/google/callback`) sends the
   // browser back to /settings?googleDrive=connected|error, show the result and
@@ -712,6 +732,7 @@ export function Settings() {
   const handleBackup = async () => {
     try {
       await api.downloadBackup();
+      setBackupStatusRefresh((n) => n + 1);
       setMsg("Backup downloaded");
     } catch {
       setMsg("Backup failed");
@@ -733,20 +754,21 @@ export function Settings() {
     try {
       const result = await api.runBackupNow();
       setBackupConfig(result.config);
+      setBackupStatusRefresh((n) => n + 1);
       setMsg("Backup created");
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Backup failed");
     }
   };
 
-  const handleConnectDrive = async () => {
+  const handleConnectDrive = async (slot: GoogleDriveSlot = "primary") => {
     if (authUser?.role !== "Super Admin") {
       setMsg(t.settings.googleDriveOnlySuperAdmin);
       return;
     }
     setDriveConnecting(true);
     try {
-      const { url } = await api.getGoogleDriveAuthUrl();
+      const { url } = await api.getGoogleDriveAuthUrl(slot);
       const popup = window.open(url, "googleDriveAuth", "width=520,height=650");
       if (!popup) {
         setMsg(t.settings.googleDriveConnectFailed);
@@ -766,15 +788,21 @@ export function Settings() {
     }
   };
 
-  const handleDisconnectDrive = async () => {
+  const handleDisconnectDrive = async (slot: GoogleDriveSlot = "primary") => {
     if (authUser?.role !== "Super Admin") {
       setMsg(t.settings.googleDriveOnlySuperAdmin);
       return;
     }
     if (!confirm(t.settings.googleDriveDisconnectConfirm)) return;
     try {
-      const status = await api.disconnectGoogleDrive();
-      setDriveStatus(status);
+      const status = await api.disconnectGoogleDrive(slot);
+      if (slot === "secondary") {
+        setDriveStatus2(status);
+        setDriveFiles2(null);
+      } else {
+        setDriveStatus(status);
+        setDriveFiles(null);
+      }
       setMsg(t.settings.googleDriveDisconnectedMsg);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Failed");
@@ -802,7 +830,7 @@ export function Settings() {
     }
   };
 
-  const handleRestoreFromDrive = async (file: GoogleDriveFile) => {
+  const handleRestoreFromDrive = async (file: GoogleDriveFile, slot: GoogleDriveSlot = "primary") => {
     if (authUser?.role !== "Super Admin") {
       setMsg("Only Super Admin can restore backup");
       return;
@@ -811,8 +839,8 @@ export function Settings() {
     setRestorePreviewLoading(true);
     setMsg("");
     try {
-      const preview = await api.previewGoogleDriveBackup(file.id);
-      setRestorePreview({ source: { kind: "drive", file }, ...preview });
+      const preview = await api.previewGoogleDriveBackup(file.id, slot);
+      setRestorePreview({ source: { kind: "drive", file, slot }, ...preview });
       setRestoreSelectedTables(Object.fromEntries(Object.keys(preview.backupCounts).map((key) => [key, true])));
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Could not read backup file");
@@ -820,6 +848,104 @@ export function Settings() {
       setRestorePreviewLoading(false);
       setRestoringFileId(null);
     }
+  };
+
+  // One card per Google account ("primary" = original, "secondary" = optional
+  // second account so a single account problem can't end off-site backups).
+  const renderDriveBox = (slot: GoogleDriveSlot) => {
+    const isSecondary = slot === "secondary";
+    const st = isSecondary ? driveStatus2 : driveStatus;
+    const files = isSecondary ? driveFiles2 : driveFiles;
+    const filesLoading = isSecondary ? driveFilesLoading2 : driveFilesLoading;
+    if (!st?.configured) return null;
+    return (
+                    <div className="drive-box" key={slot}>
+                      <div className="drive-box__title">{isSecondary ? t.settings.googleDriveSecondaryTitle : t.settings.googleDriveTitle}</div>
+                      {isSecondary && <p className="drive-meta">{t.settings.googleDriveSecondaryHint}</p>}
+                      {st.connected ? (
+                        <div className="drive-connected">
+                          <p className="drive-meta">
+                            {t.settings.googleDriveConnected.replace("{email}", st.accountEmail)}
+                          </p>
+                          <p className={`drive-encryption-status ${backupConfig?.driveEncryptionEnabled ? "drive-encryption-status--on" : "drive-encryption-status--off"}`}>
+                            {backupConfig?.driveEncryptionEnabled
+                              ? (<><Icons.lock size={13} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />Drive backups are encrypted (BACKUP_ENCRYPTION_KEY is set)</>)
+                              : (<><Icons.alertTriangle size={13} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />Drive backups are NOT encrypted — set BACKUP_ENCRYPTION_KEY on the server to protect them</>)}
+                          </p>
+                          {st.lastUploadAt && (
+                            <p className="drive-meta">
+                              {t.settings.googleDriveLastUpload.replace("{date}", new Date(st.lastUploadAt).toLocaleString())}
+                            </p>
+                          )}
+                          {st.lastUploadError && (
+                            <p className="drive-error">
+                              {t.settings.googleDriveUploadError.replace("{message}", st.lastUploadError)}
+                            </p>
+                          )}
+                          <div className="drive-link-row">
+                            {st.folderLink && (
+                              <a href={st.folderLink} target="_blank" rel="noreferrer" className="drive-link">
+                                {t.settings.googleDriveOpenFolder}
+                              </a>
+                            )}
+                            {authUser?.role === "Super Admin" && (
+                              <button type="button" onClick={() => handleDisconnectDrive(slot)} className="btn-disconnect">
+                                {t.settings.googleDriveDisconnect}
+                              </button>
+                            )}
+                          </div>
+
+                          {authUser?.role === "Super Admin" && (
+                            <div className="drive-files-box">
+                              <div className="drive-files-head">
+                                <span className="drive-files-title">{t.settings.driveFilesTitle}</span>
+                                <button type="button" onClick={() => refreshDriveFiles(slot)} disabled={filesLoading} className="link-btn">
+                                  {t.settings.driveFilesRefresh}
+                                </button>
+                              </div>
+                              {filesLoading && <SkeletonRows count={3} />}
+                              {!filesLoading && files?.length === 0 && (
+                                <p className="drive-meta">{t.settings.driveFilesEmpty}</p>
+                              )}
+                              {!filesLoading && files && files.length > 0 && (
+                                <div className="drive-files-list">
+                                  {files.map((f) => (
+                                    <div key={f.id} className="drive-file-row">
+                                      <div className="min-w-0">
+                                        <div className="drive-file-name">{f.name}</div>
+                                        <div className="drive-file-meta">
+                                          {formatFileSize(f.size)} · {new Date(f.createdTime).toLocaleString()}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRestoreFromDrive(f, slot)}
+                                        disabled={restoringFileId !== null}
+                                        className={`btn-restore-file ${restoringFileId === f.id ? "btn-restore-file--busy" : ""}`}
+                                      >
+                                        {restoringFileId === f.id ? t.settings.driveFileRestoring : t.settings.driveFileRestore}
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div>
+                          <p className="not-connected-hint">{t.settings.googleDriveNotConnected}</p>
+                          {authUser?.role === "Super Admin" ? (
+                            <Button variant="violet" solid disabled={driveConnecting} onClick={() => handleConnectDrive(slot)} style={{ fontSize: 13 }}>
+                              {driveConnecting ? t.settings.googleDriveConnecting : t.settings.googleDriveConnect}
+                            </Button>
+                          ) : (
+                            <p className="drive-meta">{t.settings.googleDriveOnlySuperAdmin}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+    );
   };
 
   // Step 2: the Super Admin has seen the row-count comparison, ticked which
@@ -836,7 +962,7 @@ export function Settings() {
       const result =
         restorePreview.source.kind === "file"
           ? await api.restoreBackup(restorePreview.source.file, selectedTables)
-          : await api.restoreFromGoogleDrive(restorePreview.source.file.id, selectedTables);
+          : await api.restoreFromGoogleDrive(restorePreview.source.file.id, selectedTables, restorePreview.source.slot);
       const baseMsg = "Backup restored successfully. Refresh the page (and log in again if needed) to see the restored data.";
       const notes = [
         result.report?.selfAccountRestored ? t.settings.restoreSelfAccountKept : "",
@@ -875,7 +1001,9 @@ export function Settings() {
       password_resets: t.settings.restoreTablePasswordResets,
       delete_requests: t.settings.restoreTableDeleteRequests,
     };
-    return map[table] || table;
+    // Newer sections live in one lookup object instead of one key each.
+    const labels = t.settings.restoreTableLabels as Record<string, string>;
+    return map[table] || labels[table] || table;
   };
 
   const reviewGuardianAccount = async (id: number, action: "approve" | "reject") => {
@@ -1347,17 +1475,25 @@ export function Settings() {
           {allowBackup && (
             <div className="settings-card">
               <SectionHeader title={t.settings.backup} open={editBackup} onToggle={() => setEditBackup((v) => !v)} />
+              {authUser?.role === "Super Admin" && <BackupStatusCard refreshKey={backupStatusRefresh} />}
               <p className="backup-hint">Download a full database backup as JSON (encrypted if configured).</p>
               {!editBackup && backupConfig && (
                 <div className="mt-12">
                   <InfoRow label="Automatic backup" value={backupConfig.enabled ? "Enabled" : "Disabled"} />
                   <InfoRow label="Interval" value={`${backupConfig.intervalHours} hours`} />
-                  <InfoRow label="Keep Drive copies" value={String(backupConfig.keepDriveCopies ?? 14)} />
+                  <InfoRow label="Keep Drive copies (recent)" value={String(backupConfig.keepDriveCopies ?? 14)} />
+                  <InfoRow label="Keep Drive copies (monthly)" value={String(backupConfig.keepMonthlyDriveCopies ?? 12)} />
                   <InfoRow label="Last backup" value={backupConfig.lastRunAt ? new Date(backupConfig.lastRunAt).toLocaleString() : "-"} />
                   {driveStatus?.configured && (
                     <InfoRow
                       label={t.settings.googleDriveTitle}
                       value={driveStatus.connected ? t.settings.googleDriveConnected.replace("{email}", driveStatus.accountEmail) : t.settings.googleDriveNotConnected}
+                    />
+                  )}
+                  {driveStatus2?.configured && (
+                    <InfoRow
+                      label={t.settings.googleDriveSecondaryTitle}
+                      value={driveStatus2.connected ? t.settings.googleDriveConnected.replace("{email}", driveStatus2.accountEmail) : t.settings.googleDriveNotConnected}
                     />
                   )}
                 </div>
@@ -1473,7 +1609,8 @@ export function Settings() {
                   <div className="form-grid form-grid--tight">
                     <Field label="Backup interval (hours)" value={String(backupConfig.intervalHours)} onChange={(v) => setBackupConfig({ ...backupConfig, intervalHours: Number(v) || 24 })} type="number" />
                     <Field label="Keep local copies" value={String(backupConfig.keepLocalCopies)} onChange={(v) => setBackupConfig({ ...backupConfig, keepLocalCopies: Number(v) || 14 })} type="number" />
-                    <Field label="Keep Drive copies" value={String(backupConfig.keepDriveCopies ?? 14)} onChange={(v) => setBackupConfig({ ...backupConfig, keepDriveCopies: Number(v) || 14 })} type="number" />
+                    <Field label="Keep Drive copies (recent / দৈনিক)" value={String(backupConfig.keepDriveCopies ?? 14)} onChange={(v) => setBackupConfig({ ...backupConfig, keepDriveCopies: Number(v) || 14 })} type="number" />
+                    <Field label="Keep Drive copies (monthly / মাসিক, 0 = off)" value={String(backupConfig.keepMonthlyDriveCopies ?? 12)} onChange={(v) => setBackupConfig({ ...backupConfig, keepMonthlyDriveCopies: v === "" ? 0 : Math.max(0, Number(v) || 0) })} type="number" />
                   </div>
                   {[0, 1, 2].map((i) => (
                     <Field
@@ -1493,93 +1630,8 @@ export function Settings() {
                     <Button variant="teal" solid onClick={runBackupNow} style={{ fontSize: 13 }}>Run backup now</Button>
                   </div>
 
-                  {driveStatus?.configured && (
-                    <div className="drive-box">
-                      <div className="drive-box__title">{t.settings.googleDriveTitle}</div>
-                      {driveStatus.connected ? (
-                        <div className="drive-connected">
-                          <p className="drive-meta">
-                            {t.settings.googleDriveConnected.replace("{email}", driveStatus.accountEmail)}
-                          </p>
-                          <p className={`drive-encryption-status ${backupConfig?.driveEncryptionEnabled ? "drive-encryption-status--on" : "drive-encryption-status--off"}`}>
-                            {backupConfig?.driveEncryptionEnabled
-                              ? (<><Icons.lock size={13} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />Drive backups are encrypted (BACKUP_ENCRYPTION_KEY is set)</>)
-                              : (<><Icons.alertTriangle size={13} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />Drive backups are NOT encrypted — set BACKUP_ENCRYPTION_KEY on the server to protect them</>)}
-                          </p>
-                          {driveStatus.lastUploadAt && (
-                            <p className="drive-meta">
-                              {t.settings.googleDriveLastUpload.replace("{date}", new Date(driveStatus.lastUploadAt).toLocaleString())}
-                            </p>
-                          )}
-                          {driveStatus.lastUploadError && (
-                            <p className="drive-error">
-                              {t.settings.googleDriveUploadError.replace("{message}", driveStatus.lastUploadError)}
-                            </p>
-                          )}
-                          <div className="drive-link-row">
-                            {driveStatus.folderLink && (
-                              <a href={driveStatus.folderLink} target="_blank" rel="noreferrer" className="drive-link">
-                                {t.settings.googleDriveOpenFolder}
-                              </a>
-                            )}
-                            {authUser?.role === "Super Admin" && (
-                              <button type="button" onClick={handleDisconnectDrive} className="btn-disconnect">
-                                {t.settings.googleDriveDisconnect}
-                              </button>
-                            )}
-                          </div>
-
-                          {authUser?.role === "Super Admin" && (
-                            <div className="drive-files-box">
-                              <div className="drive-files-head">
-                                <span className="drive-files-title">{t.settings.driveFilesTitle}</span>
-                                <button type="button" onClick={refreshDriveFiles} disabled={driveFilesLoading} className="link-btn">
-                                  {t.settings.driveFilesRefresh}
-                                </button>
-                              </div>
-                              {driveFilesLoading && <SkeletonRows count={3} />}
-                              {!driveFilesLoading && driveFiles?.length === 0 && (
-                                <p className="drive-meta">{t.settings.driveFilesEmpty}</p>
-                              )}
-                              {!driveFilesLoading && driveFiles && driveFiles.length > 0 && (
-                                <div className="drive-files-list">
-                                  {driveFiles.map((f) => (
-                                    <div key={f.id} className="drive-file-row">
-                                      <div className="min-w-0">
-                                        <div className="drive-file-name">{f.name}</div>
-                                        <div className="drive-file-meta">
-                                          {formatFileSize(f.size)} · {new Date(f.createdTime).toLocaleString()}
-                                        </div>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRestoreFromDrive(f)}
-                                        disabled={restoringFileId !== null}
-                                        className={`btn-restore-file ${restoringFileId === f.id ? "btn-restore-file--busy" : ""}`}
-                                      >
-                                        {restoringFileId === f.id ? t.settings.driveFileRestoring : t.settings.driveFileRestore}
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div>
-                          <p className="not-connected-hint">{t.settings.googleDriveNotConnected}</p>
-                          {authUser?.role === "Super Admin" ? (
-                            <Button variant="violet" solid disabled={driveConnecting} onClick={handleConnectDrive} style={{ fontSize: 13 }}>
-                              {driveConnecting ? t.settings.googleDriveConnecting : t.settings.googleDriveConnect}
-                            </Button>
-                          ) : (
-                            <p className="drive-meta">{t.settings.googleDriveOnlySuperAdmin}</p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {renderDriveBox("primary")}
+                  {renderDriveBox("secondary")}
                 </div>
               )}
             </div>

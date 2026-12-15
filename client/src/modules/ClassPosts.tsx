@@ -129,6 +129,7 @@ export function ClassPosts() {
 
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [queuedNote, setQueuedNote] = useState("");
   const [composeError, setComposeError] = useState("");
 
   const [filterType, setFilterType] = useState<ClassPost["type"] | "all">("all");
@@ -231,10 +232,18 @@ export function ClassPosts() {
     setSent(false);
     setComposeError("");
     try {
-      await api.createClassPost(payload);
+      const result = await api.createClassPostOrQueue(payload);
       setTitle("");
       setBody("");
       resetDestination();
+      if (result.queued) {
+        // No connection: kept on the phone, posted by the sync (see SyncCenter).
+        setComposeError("");
+        setQueuedNote(t.classPosts.queued);
+        window.setTimeout(() => setQueuedNote(""), 6000);
+        return;
+      }
+      setQueuedNote("");
       setSent(true);
       window.setTimeout(() => setSent(false), 2200);
       refreshList(filterType);
@@ -281,6 +290,7 @@ export function ClassPosts() {
       <p className="page-subtitle">{t.classPosts.subtitle}</p>
 
       {composeError && <div className="alert alert--rose">{composeError}</div>}
+      {queuedNote && <div className="alert alert--amber">{queuedNote}</div>}
 
       <Card className="class-post-form">
         <div className="form-grid">
