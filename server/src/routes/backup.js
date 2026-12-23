@@ -20,6 +20,7 @@ const registryDb = require("../registryDb");
 const { createNotification } = require("../lib/notifications");
 const adminPush = require("../lib/adminPush");
 const backupMirror = require("../lib/backupMirror");
+const { sparingly } = require("../lib/idle");
 const {
   STALE_AFTER_MS,
   STALE_ALERT_REPEAT_MS,
@@ -157,7 +158,7 @@ const BACKUP_TABLES = [
   // every table it has a foreign key to (parents first, children last):
   //   shifts -> staff -> staff_attendance / attendance_logs
   //   guardian_accounts -> guardian_students / guardian_reminders -> guardian_messages
-  //   camera_bridges -> cameras
+  //   camera_bridges -> cameras -> camera_alarms
   // New tables must keep to that rule or restore fails with an FK violation.
   //
   // Deliberately NOT included (transient / self-describing, safe to lose):
@@ -199,6 +200,7 @@ const BACKUP_TABLES = [
   "sms_broadcast_logs",
   "camera_bridges",
   "cameras",
+  "camera_alarms",
   "gate_access",
   "leave_passes",
 ];
@@ -1384,12 +1386,15 @@ async function runDueBackupCheck() {
 // instance scales to zero and this interval simply stops firing — which is
 // exactly why /cron-run below exists as the *reliable* trigger. Left in
 // place as a harmless second layer, not a replacement for it.
-setInterval(() => {
-  runDueBackupCheck().catch(async (e) => {
-    console.error("Auto backup failed:", e.message);
-    await alertBackupFailure(`ব্যাকআপ প্রসেস চালানো যায়নি: ${e.message}`);
-  });
-}, 15 * 60 * 1000);
+setInterval(
+  sparingly(() => {
+    runDueBackupCheck().catch(async (e) => {
+      console.error("Auto backup failed:", e.message);
+      await alertBackupFailure(`ব্যাকআপ প্রসেস চালানো যায়নি: ${e.message}`);
+    });
+  }),
+  15 * 60 * 1000
+);
 
 // ---------------------------------------------------------------------------
 // /cron-run — the reliable trigger, meant to be called by an external

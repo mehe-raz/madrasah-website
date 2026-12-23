@@ -1113,6 +1113,24 @@ export interface Camera {
   createdAt: string;
 }
 
+/** A siren alarm of an Imou camera. days: "0,1,5" (0 = Sunday), "" = once. */
+export interface CameraAlarm {
+  id: number;
+  cameraId: number;
+  name: string;
+  atTime: string;
+  days: string;
+  seconds: number;
+  skipHolidays: boolean;
+  pauseFrom: string;
+  pauseTo: string;
+  active: boolean;
+  lastRunKey: string;
+  lastError: string;
+}
+
+export type CameraAlarmInput = Omit<CameraAlarm, "id" | "days" | "lastRunKey" | "lastError"> & { days: number[] };
+
 export interface ImouAccount {
   connected: boolean;
   appId: string;

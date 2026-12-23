@@ -4,6 +4,9 @@
     <!-- Android 13+: ওয়েব-পুশ নোটিফিকেশন (উত্তর, ব্যাকআপ সতর্কতা ইত্যাদি) দেখাতে। -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- একই ওয়াই-ফাইয়ের ক্যামেরা সরাসরি দেখতে -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Android 11+: অ্যাপ যেন ফোনের Chrome/Custom Tabs খুঁজে পায়। -->
     <queries>
         <intent>
@@ -29,7 +32,7 @@
             android:name="asset_statements"
             android:resource="@string/asset_statements" />
 
-        <!-- একমাত্র স্ক্রিন: সাইট খুলে দেয়। নিজস্ব Java/Kotlin কোড নেই। -->
+        <!-- মূল স্ক্রিন: সাইট খুলে দেয়। -->
         <activity
             android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
             android:alwaysRetainTaskState="true"
@@ -38,7 +41,7 @@
 
             <meta-data
                 android:name="android.support.customtabs.trusted.DEFAULT_URL"
-                android:value="${launchUrl}" />
+                android:value="${startUrl}" />
             <meta-data
                 android:name="android.support.customtabs.trusted.STATUS_BAR_COLOR"
                 android:resource="@color/theme_color" />
@@ -60,6 +63,21 @@
                     android:host="${hostName}"
                     android:pathPrefix="${linkPathPrefix}"
                     android:scheme="https" />
+            </intent-filter>
+        </activity>
+
+        <!-- একই ওয়াই-ফাইয়ের ক্যামেরা: সাইটের ক্যামেরা পাতার "দেখুন" বোতাম এটা খোলে -->
+        <activity
+            android:name=".LocalCameraActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="madrasahcamera" android:host="camera" />
             </intent-filter>
         </activity>
 

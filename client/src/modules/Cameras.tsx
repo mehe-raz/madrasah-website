@@ -4,10 +4,12 @@
 
 import { useEffect, useState } from "react";
 import { CameraFeed } from "../components/CameraFeed";
+import { CameraAlarms } from "../components/CameraAlarms";
 import { SkeletonCardList } from "../components/Skeleton";
 import { Badge } from "../components/Badge";
 import { Button, Card, Field, Input, Select } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
+import { takeWatchRequest } from "../lib/localCamera";
 import { api } from "../lib/api";
 import { C } from "../theme/colors";
 import type {
@@ -851,6 +853,9 @@ export function Cameras() {
   const [chosenSource, setChosenSource] = useState<CameraSource | null>(null);
   const source = chosenSource ?? (bridges.length > 0 ? "bridge" : "imou");
 
+  const [watchId] = useState(takeWatchRequest);
+  const sirenCameras = cameras.filter((cam) => cam.source === "imou" && cam.active);
+
   const loadBridges = () => {
     setLoadingBridges(true);
     setErrorBridges("");
@@ -909,11 +914,16 @@ export function Cameras() {
                 location={cam.location}
                 active={cam.active}
                 source={cam.source}
+                imouDeviceId={cam.imouDeviceId}
+                imouChannelId={cam.imouChannelId}
+                playNow={cam.id === watchId}
               />
             ))}
           </div>
         </>
       )}
+
+      {sirenCameras.length > 0 && <CameraAlarms cameras={sirenCameras} />}
 
       {/* ── Camera management ── */}
       <h3 className="section-heading mt-18">{c.cameraSectionTitle}</h3>

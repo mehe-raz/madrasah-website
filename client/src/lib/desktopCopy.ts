@@ -4,10 +4,12 @@
  * does not exist and nothing here does anything.
  */
 import type { OutboxEntry } from "./offlineDb";
+import type { DesktopCamera } from "./localCamera";
 
 interface DesktopBridge {
   saveUnsent: (json: string) => Promise<boolean>;
   readUnsent: () => Promise<string | null>;
+  camera?: DesktopCamera;
 }
 
 declare global {

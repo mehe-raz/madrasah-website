@@ -4,6 +4,8 @@
 // hls.js plays it (Chrome, Firefox, Edge, the apps); Safari plays HLS itself.
 // The link comes from GET /cameras/:id/stream-url and is short-lived; the
 // camera's real address never reaches this page.
+// In the Windows program and the Android app a camera on the same network is
+// watched directly instead (lib/localCamera.ts), and Imou only when it is not.
 
 import { useEffect, useRef, useState } from "react";
 // hls.js ভারী — শুধু ক্যামেরা স্ট্রিম চালুর সময় dynamic import (ধাপ ৪), পেজ লোডে নয়।
@@ -11,7 +13,9 @@ import type Hls from "hls.js";
 import { api } from "../lib/api";
 import { C } from "../theme/colors";
 import { useLanguage } from "../context/AppSettingsContext";
-import { Button } from "./ui";
+import { Button, Field, PasswordInput } from "./ui";
+import { LocalCameraVideo } from "./LocalCameraVideo";
+import { desktopCamera, hasAndroidCamera, openAndroidCamera } from "../lib/localCamera";
 import { Icons } from "../lib/icons";
 import type { CameraDirection, CameraQuality, CameraSource } from "../types";
 
@@ -21,15 +25,24 @@ export interface CameraFeedProps {
   location: string;
   active: boolean;
   source: CameraSource;
+  imouDeviceId: string;
+  imouChannelId: string;
+  /** Start at once, through Imou (the Android app found no camera on its network). */
+  playNow?: boolean;
 }
 
-type FeedState = "idle" | "loading" | "playing" | "ended" | "error";
+// "searching": is it on this network? "code": it is, but its Safety Code is not known yet.
+type FeedState = "idle" | "searching" | "code" | "loading" | "playing" | "ended" | "error";
 
-export function CameraFeed({ cameraId, name, location, active, source }: CameraFeedProps) {
+export function CameraFeed({ cameraId, name, location, active, source, imouDeviceId, imouChannelId, playNow }: CameraFeedProps) {
   const { t } = useLanguage();
   const c = t.cameras;
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [state, setState] = useState<FeedState>("idle");
+  const [state, setState] = useState<FeedState>(playNow ? "loading" : "idle");
+  const [local, setLocal] = useState(false);
+  const [code, setCode] = useState("");
+  // Only the newest press counts: a search takes a moment.
+  const attempt = useRef(0);
   const [error, setError] = useState("");
   const [quality, setQuality] = useState<CameraQuality>("hd");
   const [turning, setTurning] = useState(false);
@@ -38,16 +51,61 @@ export function CameraFeed({ cameraId, name, location, active, source }: CameraF
 
   const watching = active && (state === "loading" || state === "playing");
 
-  const start = () => {
+  const play = (direct: boolean) => {
+    attempt.current++;
     setError("");
     setTurnError("");
+    setLocal(direct);
     setState("loading");
+  };
+  const stop = () => {
+    attempt.current++;
+    setState("idle");
+  };
+
+  const start = async () => {
+    if (source !== "imou") return play(false);
+    const camera = desktopCamera();
+    const mine = ++attempt.current;
+    try {
+      if (hasAndroidCamera()) {
+        const { token } = await api.cameras.appToken(cameraId);
+        if (mine !== attempt.current) return;
+        openAndroidCamera({ id: cameraId, deviceId: imouDeviceId, channel: imouChannelId, name, quality, token });
+        return;
+      }
+      if (camera) {
+        setError("");
+        setState("searching");
+        const found = await camera.find(imouDeviceId);
+        if (mine !== attempt.current) return;
+        if (found?.here && !found.ready) return setState("code");
+        return play(Boolean(found?.here));
+      }
+    } catch {
+      if (mine !== attempt.current) return;
+    }
+    play(false);
+  };
+
+  const saveCode = async () => {
+    await desktopCamera()?.saveCode(imouDeviceId, code.trim());
+    setCode("");
+    play(true);
+  };
+
+  const localFailed = (reason: string) => {
+    if (reason === "WRONG_CODE") {
+      setError(c.localWrongCode);
+      return setState("code");
+    }
+    play(false); // it went away or cannot be shown: through Imou
   };
 
   const changeQuality = (next: CameraQuality) => {
     if (next === quality) return;
     setQuality(next);
-    if (state !== "idle") start();
+    if (watching || state === "error" || state === "ended") play(local);
   };
 
   const turn = async (direction: CameraDirection) => {
@@ -70,7 +128,7 @@ export function CameraFeed({ cameraId, name, location, active, source }: CameraF
   ];
 
   useEffect(() => {
-    if (!watching) return;
+    if (!watching || local) return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -130,7 +188,7 @@ export function CameraFeed({ cameraId, name, location, active, source }: CameraF
       video.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- texts only; a language change must not restart the video
-  }, [cameraId, watching, quality, source]);
+  }, [cameraId, watching, local, quality, source]);
 
   return (
     <div className="camera-feed">
@@ -138,7 +196,7 @@ export function CameraFeed({ cameraId, name, location, active, source }: CameraF
         <span className="camera-feed__name">{name}</span>
         {location && <span className="camera-feed__location">{location}</span>}
         {watching ? (
-          <Button variant="outline" onClick={() => setState("idle")}>
+          <Button variant="outline" onClick={stop}>
             {c.stopWatching}
           </Button>
         ) : (
@@ -153,7 +211,22 @@ export function CameraFeed({ cameraId, name, location, active, source }: CameraF
 
       <div className="camera-feed__stage">
         {!active && <div className="camera-feed__overlay">{c.cameraInactive}</div>}
-        {active && !watching && (
+        {active && state === "searching" && <div className="camera-feed__overlay">{c.localSearching}</div>}
+        {active && state === "code" && (
+          <div className="camera-feed__overlay">
+            {error && <span className="camera-feed__overlay--error">{error}</span>}
+            <Field label={c.localCodeLabel}>
+              <PasswordInput value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" />
+            </Field>
+            <div className="camera-feed__code-actions">
+              <Button variant="sky" solid disabled={!code.trim()} onClick={saveCode}>
+                {c.watch}
+              </Button>
+              <Button onClick={() => play(false)}>{c.localUseImou}</Button>
+            </div>
+          </div>
+        )}
+        {active && (state === "idle" || state === "error" || state === "ended") && (
           <div className="camera-feed__overlay">
             {state === "error" && <span className="camera-feed__overlay--error">{error}</span>}
             {state === "ended" && <span>{c.autoStopped}</span>}
@@ -163,7 +236,16 @@ export function CameraFeed({ cameraId, name, location, active, source }: CameraF
           </div>
         )}
         {active && state === "loading" && <div className="camera-feed__overlay">{c.streamLoading}</div>}
-        {watching && (
+        {watching && local && (
+          <LocalCameraVideo
+            deviceId={imouDeviceId}
+            channel={imouChannelId}
+            quality={quality}
+            onPlaying={() => setState("playing")}
+            onFail={localFailed}
+          />
+        )}
+        {watching && !local && (
           <video
             ref={videoRef}
             autoPlay
@@ -198,7 +280,7 @@ export function CameraFeed({ cameraId, name, location, active, source }: CameraF
           </span>
           {watching && (
             <p className={turnError ? "camera-feed__note camera-feed__overlay--error" : "camera-feed__note"} role="status">
-              {turnError || c.turnHint}
+              {turnError || (local ? c.localWatching : c.turnHint)}
             </p>
           )}
         </div>

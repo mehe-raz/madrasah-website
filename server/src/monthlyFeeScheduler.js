@@ -1,5 +1,6 @@
 // Hourly run of lib/monthlyFee.js for every institution. The payments screen
 // also triggers it, which covers a Cloud Run instance that was asleep.
+const { sparingly } = require("./lib/idle");
 const { applyMonthlyFees } = require("./lib/monthlyFee");
 
 const INTERVAL_MS = 60 * 60 * 1000;
@@ -20,7 +21,7 @@ async function runSweepOnce() {
 
 function startMonthlyFeeJob() {
   const run = () => runSweepOnce().catch((err) => console.error("[monthly-fee] sweep failed:", err.message));
-  setInterval(run, INTERVAL_MS).unref();
+  setInterval(sparingly(run), INTERVAL_MS).unref();
   setTimeout(run, 30 * 1000).unref();
 }
 

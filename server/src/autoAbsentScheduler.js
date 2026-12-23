@@ -2,6 +2,7 @@
 // multi-tenant mode. Same plain-setInterval pattern as
 // guardianReminderScheduler.js. The attendance screens also trigger it, which
 // covers a Cloud Run instance that was asleep.
+const { sparingly } = require("./lib/idle");
 const { markAbsentees } = require("./lib/autoAbsent");
 
 const INTERVAL_MS = 10 * 60 * 1000;
@@ -22,7 +23,7 @@ async function runSweepOnce() {
 
 function startAutoAbsentJob() {
   const run = () => runSweepOnce().catch((err) => console.error("[auto-absent] sweep failed:", err.message));
-  setInterval(run, INTERVAL_MS).unref();
+  setInterval(sparingly(run), INTERVAL_MS).unref();
   setTimeout(run, 30 * 1000).unref();
 }
 

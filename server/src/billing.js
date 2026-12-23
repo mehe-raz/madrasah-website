@@ -17,6 +17,7 @@
 // ============================================================================
 
 const registryDb = require("./registryDb");
+const { sparingly } = require("./lib/idle");
 
 let intervalHandle = null;
 
@@ -49,9 +50,12 @@ function startExpiryScanJob() {
     return;
   }
   const ms = intervalMs();
-  intervalHandle = setInterval(() => {
-    runScanOnce().catch((err) => console.error("[billing] expiry scan failed:", err.message));
-  }, ms);
+  intervalHandle = setInterval(
+    sparingly(() => {
+      runScanOnce().catch((err) => console.error("[billing] expiry scan failed:", err.message));
+    }),
+    ms
+  );
   // Don't let this timer keep the process alive on its own during shutdown.
   if (intervalHandle.unref) intervalHandle.unref();
   console.log(`[billing] auto-suspend job scheduled every ${Math.round(ms / 60000)} minute(s)`);

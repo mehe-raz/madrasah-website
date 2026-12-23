@@ -19,6 +19,7 @@
 // ============================================================================
 
 const { dispatchDueReminders } = require("./lib/guardianReminders");
+const { sparingly } = require("./lib/idle");
 
 let intervalHandle = null;
 
@@ -59,9 +60,12 @@ function startGuardianReminderJob() {
     return;
   }
   const ms = intervalMs();
-  intervalHandle = setInterval(() => {
-    runSweepOnce().catch((err) => console.error("[guardian-reminders] sweep failed:", err.message));
-  }, ms);
+  intervalHandle = setInterval(
+    sparingly(() => {
+      runSweepOnce().catch((err) => console.error("[guardian-reminders] sweep failed:", err.message));
+    }),
+    ms
+  );
   // Don't let this timer keep the process alive on its own during shutdown.
   if (intervalHandle.unref) intervalHandle.unref();
   console.log(`[guardian-reminders] auto-dispatch scheduled every ${Math.round(ms / 60000)} minute(s)`);

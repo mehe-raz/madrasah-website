@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const { siteFrom, isSite, mayNavigate, popupAction, mayUse } = require("./rules");
 const { saveCopy, readCopy } = require("./unsentCopy");
+const { createLocalCameras, createStore } = require("./localCameras");
 
 const site = siteFrom(process.argv);
 // Staff open this program; someone still logged in goes straight on to their work.
@@ -37,8 +38,35 @@ function start() {
   ipcMain.handle("unsent:save", (event, json) => fromSite(event) && saveCopy(file, json, safeStorage));
   ipcMain.handle("unsent:read", (event) => (fromSite(event) ? readCopy(file, safeStorage) : null));
 
+  allowLocalCameras(fromSite);
+
   Menu.setApplicationMenu(buildMenu());
   createWindow();
+}
+
+/** Cameras on this network, for the site's camera page only. */
+function allowLocalCameras(fromSite) {
+  const cameras = createLocalCameras({ store: createStore(path.join(app.getPath("userData"), "camera-codes.bin"), safeStorage) });
+  const watched = new WeakSet();
+  const isId = (v) => typeof v === "string" && /^[\w-]{1,64}$/.test(v);
+  const forSite = (name, work) => ipcMain.handle(name, (event, ...args) => (fromSite(event) ? work(event, ...args) : null));
+
+  forSite("camera:find", (_e, deviceId) => (isId(deviceId) ? cameras.find(deviceId) : null));
+  forSite("camera:code", (_e, deviceId, code) => isId(deviceId) && typeof code === "string" && code.length <= 64 && cameras.saveCode(deviceId, code));
+  forSite("camera:close", (_e, id) => cameras.close(id));
+  forSite("camera:open", (event, { deviceId, channel, quality }) => {
+    if (!isId(deviceId)) return null;
+    const page = event.sender;
+    if (!watched.has(page)) {
+      // A page that is left or reloaded does not say goodbye.
+      watched.add(page);
+      page.on("did-start-navigation", (e) => e.isMainFrame && !e.isSameDocument && cameras.closeAll());
+      page.once("destroyed", () => cameras.closeAll());
+    }
+    return cameras.open({ deviceId, channel: Number(channel) || 0, quality }, (id, message) => {
+      if (!page.isDestroyed()) page.send("camera:data", id, message);
+    });
+  });
 }
 
 function createWindow() {

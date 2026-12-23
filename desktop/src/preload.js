@@ -1,7 +1,19 @@
-// The only bridge between the website and this computer. See client/src/lib/desktopCopy.ts.
+// The only bridge between the website and this computer. See client/src/lib/desktopCopy.ts
+// and client/src/lib/localCamera.ts.
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("madrasahDesktop", {
   saveUnsent: (json) => ipcRenderer.invoke("unsent:save", json),
   readUnsent: () => ipcRenderer.invoke("unsent:read"),
+  camera: {
+    find: (deviceId) => ipcRenderer.invoke("camera:find", deviceId),
+    saveCode: (deviceId, code) => ipcRenderer.invoke("camera:code", deviceId, code),
+    open: (request) => ipcRenderer.invoke("camera:open", request),
+    close: (id) => ipcRenderer.invoke("camera:close", id),
+    onData: (listener) => {
+      const forward = (_event, id, message) => listener(id, message);
+      ipcRenderer.on("camera:data", forward);
+      return () => ipcRenderer.removeListener("camera:data", forward);
+    },
+  },
 });

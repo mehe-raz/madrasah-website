@@ -4,6 +4,7 @@
 // swept too (allowInactive) — their old deleted rows must not pile up.
 const { purgeExpired } = require("./lib/recycleBin");
 const { recordAudit } = require("./lib/auditLog");
+const { sparingly } = require("./lib/idle");
 
 const INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -36,7 +37,7 @@ async function runSweepOnce() {
 
 function startRecycleBinJob() {
   const run = () => runSweepOnce().catch((err) => console.error("[recycle-bin] sweep failed:", err.message));
-  setInterval(run, INTERVAL_MS).unref();
+  setInterval(sparingly(run), INTERVAL_MS).unref();
   setTimeout(run, 60 * 1000).unref();
 }
 

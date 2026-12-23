@@ -14,6 +14,10 @@
 //     POST   /                     — add a camera
 //     PATCH  /:id                  — update camera fields / active toggle
 //     POST   /:id/turn             — move an Imou camera one step
+//     GET    /:id/app-token        — the same, for the Android app's camera screen
+//     POST   /:id/siren            — sound or stop an Imou camera's siren
+//   Siren alarms (rung by cameraAlarmScheduler.js):
+//     GET, POST /alarms · PUT, DELETE /alarms/:id
 //   Imou account (cameras straight from the Imou cloud, docs/CAMERA_GUIDE.md):
 //     GET    /imou                 — is an account connected (never the secret)
 //     PUT    /imou                 — check App ID + App Secret, then save
@@ -42,10 +46,14 @@ const {
   cameraCreateSchema,
   cameraUpdateSchema,
   cameraTurnSchema,
+  cameraSirenSchema,
+  cameraAlarmSchema,
   imouAccountSchema,
 } = require("../lib/cameraSchemas");
 const { STREAM_TOKEN_TTL, signStreamToken, mediaLink } = require("../lib/cameraStreamAuth");
-const { seal, open } = require("../lib/secretBox");
+const { imouAccount, sealSecret, openSecret } = require("../lib/imouAccount");
+const { ring, stop } = require("../lib/cameraAlarms");
+const { refresh: refreshAlarms } = require("../cameraAlarmScheduler");
 const imou = require("../lib/imouCloud");
 
 const router = express.Router();
@@ -92,16 +100,8 @@ async function assertBridgeExists(bridgeDeviceId) {
 
 // ── Imou account ─────────────────────────────────────────────────────────────
 
-const IMOU_SECRET = "imou-app-secret";
 // Shorter than the link itself: Imou's free video data is small.
 const IMOU_STOP_AFTER = 5 * 60;
-
-async function imouAccount() {
-  const row = await db.get('SELECT "appId", "secretEnc", region FROM imou_account WHERE id = 1');
-  const appSecret = row && open(row.secretEnc, IMOU_SECRET);
-  if (!appSecret) throw new imou.ImouError("NO_ACCOUNT", "আগে Imou অ্যাকাউন্ট যুক্ত করুন");
-  return { appId: row.appId, appSecret, region: row.region };
-}
 
 // Imou's own problems (offline camera, wrong secret, quota) are shown as they are.
 const withImou = (handler) => async (req, res) => {
@@ -115,7 +115,7 @@ const withImou = (handler) => async (req, res) => {
 
 router.get("/imou", async (req, res) => {
   const row = await db.get('SELECT "appId", "secretEnc" FROM imou_account WHERE id = 1');
-  res.json({ connected: Boolean(row && open(row.secretEnc, IMOU_SECRET)), appId: row?.appId || "" });
+  res.json({ connected: Boolean(openSecret(row)), appId: row?.appId || "" });
 });
 
 router.put(
@@ -128,7 +128,7 @@ router.put(
       `INSERT INTO imou_account (id, "appId", "secretEnc", region, "updatedAt") VALUES (1, $1, $2, $3, $4)
        ON CONFLICT (id) DO UPDATE SET "appId" = excluded."appId", "secretEnc" = excluded."secretEnc",
          region = excluded.region, "updatedAt" = excluded."updatedAt"`,
-      [appId, seal(appSecret, IMOU_SECRET), region, new Date().toISOString()]
+      [appId, sealSecret(appSecret), region, new Date().toISOString()]
     );
     await recordAudit({
       action: "imou_account.connected",
@@ -161,6 +161,92 @@ router.get(
     res.json(await imou.listDevices(await imouAccount()));
   })
 );
+
+// ── Siren alarms ─────────────────────────────────────────────────────────────
+
+const imouCamera = (id) =>
+  db.get(
+    `SELECT id, name, "imouDeviceId", "imouChannelId" FROM cameras WHERE id = $1 AND active = true AND source = 'imou'`,
+    [Number(id)]
+  );
+
+const alarmDetails = (a) => ({ atTime: a.atTime, days: a.days, seconds: a.seconds, active: a.active });
+
+router.get("/alarms", async (_req, res) => {
+  res.json(await db.all('SELECT * FROM camera_alarms ORDER BY "atTime", id'));
+});
+
+const ALARM_FIELDS = ["cameraId", "name", "atTime", "days", "seconds", "skipHolidays", "pauseFrom", "pauseTo", "active"];
+
+router.post("/alarms", validate(cameraAlarmSchema), async (req, res) => {
+  if (!(await imouCamera(req.body.cameraId))) return res.status(400).json({ error: "Imou ক্যামেরা বেছে নিন" });
+  const row = await db.get(
+    `INSERT INTO camera_alarms (${ALARM_FIELDS.map((f) => `"${f}"`).join(", ")}, "createdAt")
+     VALUES (${ALARM_FIELDS.map((_, i) => `$${i + 1}`).join(", ")}, $${ALARM_FIELDS.length + 1}) RETURNING *`,
+    [...ALARM_FIELDS.map((f) => req.body[f]), new Date().toISOString()]
+  );
+  await refreshAlarms();
+  await recordAudit({
+    action: "camera_alarm.created",
+    actor: req.user,
+    entityType: "camera_alarm",
+    entityId: row.id,
+    label: `সাইরেনের অ্যালার্ম যোগ: ${row.atTime} ${row.name}`.trim(),
+    details: alarmDetails(row),
+  });
+  res.status(201).json(row);
+});
+
+router.put("/alarms/:id", validate(cameraAlarmSchema), async (req, res) => {
+  if (!(await imouCamera(req.body.cameraId))) return res.status(400).json({ error: "Imou ক্যামেরা বেছে নিন" });
+  const row = await db.get(
+    `UPDATE camera_alarms SET ${ALARM_FIELDS.map((f, i) => `"${f}" = $${i + 2}`).join(", ")} WHERE id = $1 RETURNING *`,
+    [Number(req.params.id), ...ALARM_FIELDS.map((f) => req.body[f])]
+  );
+  if (!row) return res.status(404).json({ error: "অ্যালার্ম পাওয়া যায়নি" });
+  await refreshAlarms();
+  await recordAudit({
+    action: "camera_alarm.updated",
+    actor: req.user,
+    entityType: "camera_alarm",
+    entityId: row.id,
+    label: `সাইরেনের অ্যালার্ম আপডেট: ${row.atTime} ${row.name}`.trim(),
+    details: alarmDetails(row),
+  });
+  res.json(row);
+});
+
+router.delete("/alarms/:id", async (req, res) => {
+  const row = await db.get("DELETE FROM camera_alarms WHERE id = $1 RETURNING *", [Number(req.params.id)]);
+  if (!row) return res.status(404).json({ error: "অ্যালার্ম পাওয়া যায়নি" });
+  await refreshAlarms();
+  await recordAudit({
+    action: "camera_alarm.deleted",
+    actor: req.user,
+    entityType: "camera_alarm",
+    entityId: row.id,
+    label: `সাইরেনের অ্যালার্ম মোছা: ${row.atTime} ${row.name}`.trim(),
+    details: alarmDetails(row),
+  });
+  res.json({ ok: true });
+});
+
+router.post("/:id/siren", validate(cameraSirenSchema), withImou(async (req, res) => {
+  const camera = await imouCamera(req.params.id);
+  if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
+  const account = await imouAccount();
+  const where = [account, camera.imouDeviceId, camera.imouChannelId || "0"];
+  await (req.body.on ? ring(...where, req.body.seconds) : stop(...where));
+  await recordAudit({
+    action: req.body.on ? "camera_siren.on" : "camera_siren.off",
+    actor: req.user,
+    entityType: "camera",
+    entityId: camera.id,
+    label: `সাইরেন ${req.body.on ? "বাজানো" : "থামানো"} হয়েছে: ${camera.name}`,
+    details: req.body.on ? { seconds: req.body.seconds } : {},
+  });
+  res.json({ ok: true });
+}));
 
 // ── Camera Bridge routes ──────────────────────────────────────────────────────
 
@@ -477,12 +563,17 @@ router.get("/:id/stream-url", withImou(async (req, res) => {
   });
 }));
 
+// For the Android app's own camera screen (android/), which has no login: lets it
+// turn this one camera for as long as a video link lasts.
+router.get("/:id/app-token", async (req, res) => {
+  const camera = await imouCamera(req.params.id);
+  if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
+  res.json({ token: signStreamToken(camera.id) });
+});
+
 // Not in the audit log: it is pressed many times in a row and changes no record.
 router.post("/:id/turn", validate(cameraTurnSchema), withImou(async (req, res) => {
-  const camera = await db.get(
-    `SELECT "imouDeviceId", "imouChannelId" FROM cameras WHERE id = $1 AND active = true AND source = 'imou'`,
-    [Number(req.params.id)]
-  );
+  const camera = await imouCamera(req.params.id);
   if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
   await imou.turn(await imouAccount(), camera.imouDeviceId, camera.imouChannelId || "0", req.body.direction);
   res.json({ ok: true });

@@ -329,6 +329,24 @@ img {
   color: var(--color-muted);
 }
 
+.camera-feed__overlay .ds-label {
+  color: inherit;
+}
+
+.camera-feed__code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.camera-alarm__days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 12px;
+}
+
 /* Dashboard camera status widget */
 .camera-status-row {
   display: flex;

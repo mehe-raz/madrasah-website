@@ -1,0 +1,117 @@
+package app.madrasah.twa;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Finds an Imou camera on this Wi-Fi. A camera refuses a question asked without a
+ * password by saying who it is ("Login to <serial number>"). The same rules as
+ * desktop/src/localCameras.js. Slow: never call it on the screen's own thread.
+ */
+final class CameraFinder {
+    static final int PORT = 554;
+    private static final int KNOCK_MS = 700;
+    private static final Pattern REALM = Pattern.compile("Digest\\s.*?realm=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SERIAL = Pattern.compile("login to [0-9A-Z]{10,}", Pattern.CASE_INSENSITIVE);
+
+    private CameraFinder() {}
+
+    /** The camera's address here, or null. lastHost is tried first. */
+    static String find(String deviceId, String lastHost) {
+        if (lastHost != null) {
+            String realm = realmOf(lastHost);
+            if (realm != null && pick(Collections.singletonMap(lastHost, realm), deviceId) != null) return lastHost;
+        }
+        return pick(search(neighbours()), deviceId);
+    }
+
+    /** The one with this serial number; or the only camera there, if it does not say a serial number. */
+    static String pick(Map<String, String> cameras, String deviceId) {
+        for (Map.Entry<String, String> camera : cameras.entrySet()) {
+            if (camera.getValue().toUpperCase(Locale.ROOT).contains(deviceId.toUpperCase(Locale.ROOT))) return camera.getKey();
+        }
+        if (cameras.size() != 1) return null;
+        Map.Entry<String, String> only = cameras.entrySet().iterator().next();
+        return SERIAL.matcher(only.getValue()).find() ? null : only.getKey();
+    }
+
+    private static Map<String, String> search(List<String> hosts) {
+        Map<String, String> found = new LinkedHashMap<>();
+        ExecutorService pool = Executors.newFixedThreadPool(64);
+        try {
+            Map<String, Future<String>> asked = new LinkedHashMap<>();
+            for (String host : hosts) asked.put(host, pool.submit(() -> realmOf(host)));
+            for (Map.Entry<String, Future<String>> one : asked.entrySet()) {
+                String realm = one.getValue().get();
+                if (realm != null) found.put(one.getKey(), realm);
+            }
+        } catch (Exception e) {
+            // What was found so far.
+        } finally {
+            pool.shutdownNow();
+        }
+        return found;
+    }
+
+    /** Null: no camera there. Only a camera that uses the safe login (Digest) counts. */
+    private static String realmOf(String host) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, PORT), KNOCK_MS);
+            socket.setSoTimeout(2500);
+            String ask = "DESCRIBE rtsp://" + host + ":" + PORT + "/cam/realmonitor?channel=1&subtype=1 RTSP/1.0\r\n"
+                    + "CSeq: 1\r\nAccept: application/sdp\r\n\r\n";
+            socket.getOutputStream().write(ask.getBytes(StandardCharsets.US_ASCII));
+            InputStream in = socket.getInputStream();
+            StringBuilder answer = new StringBuilder();
+            byte[] part = new byte[2048];
+            while (answer.length() < 8192 && answer.indexOf("\r\n\r\n") < 0) {
+                int n = in.read(part);
+                if (n < 0) break;
+                answer.append(new String(part, 0, n, StandardCharsets.ISO_8859_1));
+            }
+            Matcher realm = REALM.matcher(answer);
+            return answer.indexOf("RTSP/1.0 401") == 0 && realm.find() ? realm.group(1) : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** Home networks only: every address whose last number differs from this phone's. */
+    private static List<String> neighbours() {
+        List<String> hosts = new ArrayList<>();
+        try {
+            for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                // Not the SIM's own network (rmnet, ccmni): the camera is never there.
+                if (!network.isUp() || network.isLoopback() || network.getName().matches("(rmnet|ccmni|pdp|tun).*")) continue;
+                for (InetAddress address : Collections.list(network.getInetAddresses())) {
+                    if (!(address instanceof Inet4Address) || !address.isSiteLocalAddress()) continue;
+                    String own = address.getHostAddress();
+                    String start = own.substring(0, own.lastIndexOf('.') + 1);
+                    for (int n = 1; n < 255; n++) {
+                        if (!(start + n).equals(own) && !hosts.contains(start + n)) hosts.add(start + n);
+                    }
+                }
+            }
+        } catch (IOException e) {
+            // No network.
+        }
+        return hosts;
+    }
+}

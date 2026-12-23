@@ -15,6 +15,8 @@
 //                                whose real address is sealed in "u". An Imou
 //                                camera (docs/CAMERA_GUIDE.md) starts here.
 //
+//   POST /:cameraId/turn       — moves an Imou camera (Android app's own screen)
+//
 // What this hides: the real address (the bridge's tunnel, or Imou's, which lets
 // anyone who has it watch) never reaches the browser. Every address inside a
 // playlist is replaced by a sealed link back to this route, so it does not
@@ -24,6 +26,10 @@
 const express = require("express");
 const db = require("../db");
 const { verifyStreamToken, mediaLink, openAddress } = require("../lib/cameraStreamAuth");
+const { validate } = require("../middleware/validate");
+const { cameraTurnSchema } = require("../lib/cameraSchemas");
+const { imouAccount } = require("../lib/imouAccount");
+const imou = require("../lib/imouCloud");
 
 const router = express.Router();
 
@@ -113,6 +119,26 @@ const play = (addressOf) => async (req, res) => {
 
 router.get("/:cameraId/index.m3u8", play((req, cameraId, source) => source.playlist));
 router.get("/:cameraId/media", play((req, cameraId) => openAddress(cameraId, req.query.u)));
+
+// The Android app's camera screen (GET /api/cameras/:id/app-token gives the token).
+router.post("/:cameraId/turn", validate(cameraTurnSchema), async (req, res) => {
+  const cameraId = Number(req.params.cameraId);
+  if (!verifyStreamToken(req.query.token, cameraId)) {
+    return res.status(401).json({ error: "সময় শেষ, ক্যামেরা পাতা থেকে আবার খুলুন" });
+  }
+  const camera = await db.get(
+    `SELECT "imouDeviceId", "imouChannelId" FROM cameras WHERE id = $1 AND active = true AND source = 'imou'`,
+    [cameraId]
+  );
+  if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
+  try {
+    await imou.turn(await imouAccount(), camera.imouDeviceId, camera.imouChannelId || "0", req.body.direction);
+  } catch (e) {
+    if (!(e instanceof imou.ImouError)) throw e;
+    return res.status(400).json({ error: e.message });
+  }
+  res.json({ ok: true });
+});
 
 module.exports = router;
 module.exports.rewritePlaylist = rewritePlaylist;

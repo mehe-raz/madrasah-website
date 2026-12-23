@@ -124,6 +124,27 @@ const imouAccountSchema = z.object({
 
 const cameraTurnSchema = z.object({ direction: z.enum(["left", "right", "up", "down"]) });
 
+const SIREN_SECONDS = z.number().int().min(3, "কমপক্ষে ৩ সেকেন্ড").max(300, "সর্বোচ্চ ৩০০ সেকেন্ড");
+const cameraSirenSchema = z.object({ on: z.boolean(), seconds: SIREN_SECONDS.optional().default(10) });
+
+const DATE_OR_EMPTY = z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]);
+const cameraAlarmSchema = z
+  .object({
+    cameraId: z.number().int().positive(),
+    name: z.string().trim().max(60).optional().default(""),
+    atTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "সময় ঠিক করে দিন"),
+    // Weekdays, 0 = Sunday. None = once, at the next such time.
+    days: z.array(z.number().int().min(0).max(6)).max(7).transform((d) => [...new Set(d)].sort().join(",")),
+    seconds: SIREN_SECONDS,
+    skipHolidays: z.boolean().optional().default(false),
+    pauseFrom: DATE_OR_EMPTY.optional().default(""),
+    pauseTo: DATE_OR_EMPTY.optional().default(""),
+    active: z.boolean().optional().default(true),
+  })
+  .refine((a) => !a.pauseTo || (a.pauseFrom && a.pauseTo >= a.pauseFrom), {
+    message: "বন্ধ রাখার শেষ তারিখ শুরুর তারিখের পরে হতে হবে",
+  });
+
 const cameraUpdateSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   location: z.string().trim().max(200).optional(),
@@ -173,6 +194,8 @@ module.exports = {
   cameraCreateSchema,
   cameraUpdateSchema,
   cameraTurnSchema,
+  cameraSirenSchema,
+  cameraAlarmSchema,
   imouAccountSchema,
   cameraEventSchema,
   CAMERA_EVENT_TYPES,

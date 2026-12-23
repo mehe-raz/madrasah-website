@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- একই ওয়াই-ফাইয়ের ক্যামেরা দেখার পাতা (LocalCameraActivity) -->
+    <string name="camera_searching">এই ওয়াই-ফাইতে ক্যামেরা খোঁজা হচ্ছে…</string>
+    <string name="camera_loading">ভিডিও আসছে…</string>
+    <string name="camera_code_ask">ক্যামেরা এই ওয়াই-ফাইতেই আছে। ক্যামেরার গায়ের Safety Code একবার দিন।</string>
+    <string name="camera_code_hint">Safety Code</string>
+    <string name="camera_wrong_code">Safety Code মিলছে না। কয়েকবার ভুল দিলে ক্যামেরা কিছুক্ষণ আটকে যায়, দেখে দিন।</string>
+    <string name="camera_watch">দেখুন</string>
+    <string name="camera_through_imou">Imou দিয়ে দেখুন</string>
+    <string name="camera_close">বন্ধ করুন</string>
+    <string name="camera_left">বাঁয়ে ঘোরান</string>
+    <string name="camera_right">ডানে ঘোরান</string>
+    <string name="camera_up">ওপরে ঘোরান</string>
+    <string name="camera_down">নিচে ঘোরান</string>
+    <string name="camera_turn_failed">ক্যামেরা ঘোরানো যায়নি</string>
+    <string name="camera_turn_expired">সময় শেষ, ক্যামেরা পাতা থেকে আবার খুলুন</string>
+    <string name="camera_turn_no_internet">ক্যামেরা ঘোরাতে ইন্টারনেট লাগে</string>
+</resources>

@@ -80,6 +80,8 @@ import type {
   CameraBridgeCreateResponse,
   CameraBridgeRegenResponse,
   Camera,
+  CameraAlarm,
+  CameraAlarmInput,
   CameraDirection,
   CameraEvent,
   CameraQuality,
@@ -1647,6 +1649,20 @@ export const api = {
       request<{ streamUrl: string; stopAfter: number }>(`/cameras/${id}/stream-url?quality=${quality}`),
     turn: (id: number, direction: CameraDirection) =>
       request<{ ok: boolean }>(`/cameras/${id}/turn`, { method: "POST", body: JSON.stringify({ direction }) }),
+
+    // For the Android app's own camera screen.
+    appToken: (id: number) => request<{ token: string }>(`/cameras/${id}/app-token`),
+
+    // Siren: by hand, and the timetable.
+    siren: (id: number, body: { on: boolean; seconds?: number }) =>
+      request<{ ok: boolean }>(`/cameras/${id}/siren`, { method: "POST", body: JSON.stringify(body) }),
+    listAlarms: () => request<CameraAlarm[]>("/cameras/alarms"),
+    saveAlarm: (id: number | null, body: CameraAlarmInput) =>
+      request<CameraAlarm>(id ? `/cameras/alarms/${id}` : "/cameras/alarms", {
+        method: id ? "PUT" : "POST",
+        body: JSON.stringify(body),
+      }),
+    deleteAlarm: (id: number) => request<{ ok: boolean }>(`/cameras/alarms/${id}`, { method: "DELETE" }),
 
     // Phase 8 — event timeline + acknowledge.
     listEvents: (params?: { cameraId?: number; unacknowledgedOnly?: boolean; limit?: number }) => {

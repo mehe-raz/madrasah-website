@@ -126,6 +126,7 @@ app.use(
 );
 
 app.use(cookieParser());
+app.use(require("./lib/idle").noteUse);
 // Defense-in-depth CSRF protection (double-submit cookie) — see
 // middleware/csrf.js. issueCsrfToken just sets a readable cookie, so it's
 // safe to run globally before routes; verifyCsrfToken (the actual check) is
@@ -747,6 +748,9 @@ async function start() {
 
   // docs/GATE_ACCESS_PLAN.md, ভাগ ২ — record "gate closed" once autoCloseAt passes.
   require("./gateScheduler").startGateAutoCloseJob();
+
+  // docs/CAMERA_GUIDE.md — the cameras' siren alarms.
+  require("./cameraAlarmScheduler").startCameraAlarmJob();
 
   // registry.* (Part 5/6 — platform/Super-Admin panel: institutions,
   // platform_admins incl. its `role` column, audit_logs, payments) still

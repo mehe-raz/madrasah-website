@@ -4,6 +4,7 @@
 // autoAbsentScheduler.js. The gate screen also triggers it, which covers a
 // Cloud Run instance that was asleep. The gate is already treated as closed
 // by lib/gateRules.js isGateOpen() either way — this only fixes the record.
+const { sparingly } = require("./lib/idle");
 const { closeStaleGate } = require("./lib/gateState");
 const { expireOldPasses } = require("./lib/gatePasses");
 const { ensureGateState, dailyReset } = require("./lib/gateMachineSync");
@@ -36,7 +37,7 @@ async function runSweepOnce() {
 
 function startGateAutoCloseJob() {
   const run = () => runSweepOnce().catch((err) => console.error("[gate] auto-close sweep failed:", err.message));
-  setInterval(run, INTERVAL_MS).unref();
+  setInterval(sparingly(run), INTERVAL_MS).unref();
   setTimeout(run, 45 * 1000).unref();
 }
 

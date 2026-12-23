@@ -1,0 +1,58 @@
+/**
+ * Watching a camera that is on the same network as this device, without the
+ * internet and without Imou's data limit (docs/CAMERA_GUIDE.md). A web page
+ * cannot talk to a camera, so this exists only inside our own programs:
+ *   Windows (desktop/): the program sends the pictures to this page.
+ *   Android (android/): the app has its own camera screen; we open it.
+ */
+import type { CameraQuality } from "../types";
+
+export interface LocalPicture {
+  key: boolean;
+  time: number;
+  data: Uint8Array;
+}
+
+type LocalMessage = LocalPicture | { ended: true };
+
+export interface DesktopCamera {
+  find: (deviceId: string) => Promise<{ here: boolean; ready: boolean } | null>;
+  saveCode: (deviceId: string, code: string) => Promise<boolean>;
+  open: (request: { deviceId: string; channel: string; quality: CameraQuality }) => Promise<{ id: number; codec: string } | { error: string } | null>;
+  close: (id: number) => Promise<void>;
+  onData: (listener: (id: number, message: LocalMessage) => void) => () => void;
+}
+
+/** Undefined in a browser, on a phone and in the Windows program before 1.1. */
+export const desktopCamera = (): DesktopCamera | undefined => window.madrasahDesktop?.camera;
+
+// The Android app (from 1.1) opens the site with ?app=<its own name>.
+const APP_KEY = "madrasah-android-app";
+
+/** Call once when the site starts, before the address changes. */
+export function rememberAndroidApp(): void {
+  const app = new URLSearchParams(window.location.search).get("app");
+  if (app && /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(app)) sessionStorage.setItem(APP_KEY, app);
+}
+
+export const hasAndroidCamera = () => /Android/.test(navigator.userAgent) && !!sessionStorage.getItem(APP_KEY);
+
+/**
+ * Opens the app's camera screen. If the camera is not on this network, the app
+ * comes back to /cameras?watch=<id>, which plays it through Imou.
+ */
+export function openAndroidCamera(camera: { id: number; deviceId: string; channel: string; name: string; quality: CameraQuality; token: string }): void {
+  const query = new URLSearchParams({ ...camera, id: String(camera.id) }).toString();
+  window.location.href = `intent://camera?${query}#Intent;scheme=madrasahcamera;package=${sessionStorage.getItem(APP_KEY)};end`;
+}
+
+/** The camera the app sent back to be watched through Imou; read once. */
+export function takeWatchRequest(): number | null {
+  const url = new URL(window.location.href);
+  const id = Number(url.searchParams.get("watch"));
+  if (!id) return null;
+  url.searchParams.delete("watch");
+  url.searchParams.delete("app");
+  window.history.replaceState(window.history.state, "", url);
+  return id;
+}

@@ -209,4 +209,32 @@ async function turn(account, deviceId, channelId, direction) {
   }
 }
 
-module.exports = { sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };
+async function sirenService(account, deviceId, channelId, service, inputData) {
+  try {
+    await call(account, "v2/device.service.invoke", {
+      deviceId,
+      channelId,
+      serviceId: `detection.siren.${service}`,
+      inputData,
+    });
+  } catch (e) {
+    if (["DV1019", "DV1026", "DV2001", "DV2003"].includes(e.code)) {
+      throw new ImouError(e.code, "এই ক্যামেরায় সফটওয়্যার থেকে সাইরেন বাজানো যায় না");
+    }
+    throw e;
+  }
+}
+
+/** Starts the siren. The caller stops it; "seconds" is only the camera's own limit. */
+async function sirenOn(account, deviceId, channelId, seconds) {
+  // Not every model has its own limit; those that have one may stop too early.
+  await sirenService(account, deviceId, channelId, "duration", { time: seconds }).catch(() => {});
+  const now = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString(); // Bangladesh time
+  await sirenService(account, deviceId, channelId, "start", {
+    clientLocalTime: now.slice(0, 19).replace(/[-:]/g, ""), // 20261224T080000
+  });
+}
+
+const sirenOff = (account, deviceId, channelId) => sirenService(account, deviceId, channelId, "stop", {});
+
+module.exports = { sirenOn, sirenOff, sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };

@@ -3,7 +3,7 @@ import java.util.Properties
 // ============================================================================
 // Madrasah ERP — Trusted Web Activity (TWA) অ্যাপ
 // ============================================================================
-// এই অ্যাপে নিজস্ব কোনো স্ক্রিন নেই: এটা আপনার ডিপ্লয় করা ওয়েব অ্যাপকে (PWA)
+// নিজস্ব স্ক্রিন একটাই: একই ওয়াই-ফাইয়ের ক্যামেরা (LocalCameraActivity)। বাকিটা আপনার ডিপ্লয় করা ওয়েব অ্যাপকে (PWA)
 // Chrome-এর Trusted Web Activity দিয়ে ফুল-স্ক্রিনে খোলে। তাই ওয়েব অ্যাপে যা বদলাবেন
 // (নতুন পাতা, ফিচার) ফোনের অ্যাপে নিজে থেকেই আসে — APK আবার বানাতে হয় না।
 // APK শুধু তখনই আবার বানাতে হবে যখন এখানকার কনফিগ (ঠিকানা, নাম, আইকন, রং) বদলায়।
@@ -81,6 +81,9 @@ android {
 
         manifestPlaceholders["hostName"] = siteHost
         manifestPlaceholders["launchUrl"] = siteUrl + startPath
+        // সাইট এ থেকে জানে ক্যামেরার পাতাটা এই অ্যাপে আছে (client/src/lib/localCamera.ts)।
+        manifestPlaceholders["startUrl"] = "$siteUrl$startPath?app=$appId"
+        resValue("string", "site_url", siteUrl)
         // সাইটের কোন পাতার লিংক এই অ্যাপে খুলবে: অভিভাবক অ্যাপ শুধু /guardian…,
         // প্ল্যাটফর্ম অ্যাপ শুধু /platform/…; একই সাইটে একাধিক অ্যাপ থাকলে লিংক ভুল অ্যাপে যায় না।
         manifestPlaceholders["linkPathPrefix"] = startPath
@@ -113,7 +116,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false // নিজস্ব কোড নেই, ছোট করার কিছু নেই
+            isMinifyEnabled = false
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
@@ -124,11 +127,12 @@ android {
     }
 
     lint {
-        // নিজস্ব কোড নেই; লাইব্রেরির ক্লাস-নাম নিয়ে লিন্টের ভুল সতর্কতা বিল্ড আটকাবে না।
+        // লাইব্রেরির ক্লাস-নাম নিয়ে লিন্টের ভুল সতর্কতা বিল্ড আটকাবে না।
         abortOnError = false
     }
 }
 
 dependencies {
-    implementation(libs.androidbrowserhelper)
+    // শুধু চালানোর সময় লাগে: আমাদের কোড এর কোনো ক্লাস সরাসরি ধরে না।
+    runtimeOnly(libs.androidbrowserhelper)
 }
