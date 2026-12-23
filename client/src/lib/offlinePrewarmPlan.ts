@@ -15,6 +15,7 @@
  * months, filtered variants — large, rarely needed offline, and visiting the
  * screen once online caches them anyway.
  */
+import { ROSTER_PAGE_SIZE } from "./offlineFallback.ts";
 import type { Permission } from "./permissions";
 
 /** Returns follow-up tasks (e.g. one per child) or nothing. */
@@ -28,7 +29,6 @@ export interface PrewarmApi {
   getDashboard(): Promise<unknown>;
   getClasses(): Promise<unknown>;
   getStudentsBasic(p?: { status?: string; page?: number; limit?: number; dueOnly?: boolean }): Promise<unknown>;
-  getPaymentsPage(p?: { page?: number; limit?: number }): Promise<unknown>;
   getAttendance(p?: { date?: string; dept?: string }): Promise<unknown>;
   getStaffAttendance(date?: string): Promise<unknown>;
   getHifzStudents(): Promise<unknown>;
@@ -59,10 +59,25 @@ const task = (id: string, fn: () => Promise<unknown>): PrewarmTask => ({
 });
 
 /**
+ * Every student's text record (no photos), page by page: any page, search,
+ * class or single record then opens offline (offlineFallback.ts).
+ */
+export function rosterTask(api: Pick<PrewarmApi, "getStudentsBasic">, page = 1): PrewarmTask {
+  return {
+    id: `student-roster-${page}`,
+    run: async () => {
+      const r = (await api.getStudentsBasic({ page, limit: ROSTER_PAGE_SIZE })) as { total?: number } | undefined;
+      if (page > 1) return;
+      const pages = Math.ceil((r?.total ?? 0) / ROSTER_PAGE_SIZE);
+      return Array.from({ length: Math.max(0, pages - 1) }, (_, i) => rosterTask(api, i + 2));
+    },
+  };
+}
+
+/**
  * Staff phone. Only what the user's role may open (the server would refuse the
  * rest anyway) — `can` is canAccess(role, …), passed in so this file stays pure. The calls below are copied from the screens, argument for
- * argument: Students (page 1 of 25), Fees (due list, active list, first payments
- * page), Attendance ("All" departments, today), Staff attendance (today), Hifz.
+ * argument: Students (everyone), Income (with fee collection), Expenses, Attendance ("All" departments, today), Staff attendance (today), Hifz.
  * Settings / class options / class tree are NOT listed: AppSettingsContext
  * already loads and caches them on every start.
  */
@@ -72,13 +87,8 @@ export function buildStaffTasks(api: PrewarmApi, can: (permission: Permission) =
     tasks.push(task("attendance-today", () => api.getAttendance({ dept: "All", date: today })));
   }
   if (can("students")) {
-    tasks.push(task("students-page-1", () => api.getStudentsBasic({ page: 1, limit: 25 })));
+    tasks.push(rosterTask(api));
     tasks.push(task("classes", () => api.getClasses()));
-  }
-  if (can("income")) {
-    tasks.push(task("fees-due-list", () => api.getStudentsBasic({ status: "Active", dueOnly: true, page: 1, limit: 25 })));
-    tasks.push(task("fees-active-list", () => api.getStudentsBasic({ status: "Active" })));
-    tasks.push(task("fees-payments-page-1", () => api.getPaymentsPage({ page: 1, limit: 25 })));
   }
   // The Income / Expense screens, so money can be entered offline.
   if (can("income")) {
@@ -135,9 +145,9 @@ export function buildGuardianTasks(api: PrewarmApi, month: string): PrewarmTask[
   ];
 }
 
-export const PREWARM_MIN_GAP_MS = 6 * 60 * 60 * 1000;
+export const PREWARM_MIN_GAP_MS = 2 * 60 * 60 * 1000;
 
-/** At most once every 6 hours per user; a missing / unreadable stamp means "run". */
+/** At most once every 2 hours per user; a missing / unreadable stamp means "run". */
 export function shouldRunPrewarm(lastRunMs: number | null, now: number, minGapMs: number = PREWARM_MIN_GAP_MS): boolean {
   if (lastRunMs == null || !Number.isFinite(lastRunMs)) return true;
   if (lastRunMs > now) return true; // clock was changed — don't get stuck "in the future"
@@ -157,7 +167,7 @@ export interface PrewarmOptions {
   isOwnerStillActive: () => boolean;
   isOnline: () => boolean;
   now?: () => number;
-  /** stop starting new requests after this long (default 60 s) */
+  /** stop starting new requests after this long (default 2 min) */
   budgetMs?: number;
 }
 
@@ -170,7 +180,7 @@ export interface PrewarmOptions {
  */
 export async function runPrewarm(initial: PrewarmTask[], opts: PrewarmOptions): Promise<PrewarmResult> {
   const now = opts.now ?? Date.now;
-  const deadline = now() + (opts.budgetMs ?? 60_000);
+  const deadline = now() + (opts.budgetMs ?? 120_000);
   const queue = [...initial];
   const result: PrewarmResult = { done: 0, failed: 0, stopped: null };
 

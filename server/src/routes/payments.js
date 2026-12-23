@@ -192,7 +192,7 @@ router.post("/", idempotent(async (req, res) => {
       body: `${payment.student} (রোল ${payment.roll}) — ৳${payment.amount}, বকেয়া ইতিমধ্যে শূন্য ছিল`,
       entityType: "payment",
       entityId: insertId,
-      link: "/fees",
+      link: "/income",
       targetRoles: ["Admin", "Super Admin"],
     });
   }

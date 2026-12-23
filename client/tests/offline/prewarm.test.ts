@@ -26,7 +26,6 @@ function recordingApi(opts: { children?: { id: number }[]; failOn?: string } = {
     getDashboard: rec("getDashboard"),
     getClasses: rec("getClasses"),
     getStudentsBasic: rec("getStudentsBasic"),
-    getPaymentsPage: rec("getPaymentsPage"),
     getAttendance: rec("getAttendance"),
     getStaffAttendance: rec("getStaffAttendance"),
     getHifzStudents: rec("getHifzStudents"),
@@ -58,11 +57,8 @@ test("a user with every permission pre-loads exactly the lists the screens ask f
   const r = await runPrewarm(buildStaffTasks(api, () => true, "2026-12-14"), online);
   assert.deepEqual(calls, [
     'getAttendance({"dept":"All","date":"2026-12-14"})',
-    'getStudentsBasic({"page":1,"limit":25})',
+    'getStudentsBasic({"page":1,"limit":200})',
     "getClasses()",
-    'getStudentsBasic({"status":"Active","dueOnly":true,"page":1,"limit":25})',
-    'getStudentsBasic({"status":"Active"})',
-    'getPaymentsPage({"page":1,"limit":25})',
     "getIncomeCategories()",
     "getIncomeSummary()",
     'getIncomePage({"page":1,"limit":25})',
@@ -74,7 +70,7 @@ test("a user with every permission pre-loads exactly the lists the screens ask f
     "getDashboard()",
     'getResultStudents("one")',
   ]);
-  assert.deepEqual(r, { done: 16, failed: 0, stopped: null });
+  assert.deepEqual(r, { done: 13, failed: 0, stopped: null });
 });
 
 test("only what the role may open is requested (no wasted 403s)", () => {
@@ -82,9 +78,8 @@ test("only what the role may open is requested (no wasted 403s)", () => {
   const ids = (allowed: string[]) => buildStaffTasks(api, (p) => allowed.includes(p), "2026-12-14").map((t) => t.id);
   assert.deepEqual(ids([]), []);
   assert.deepEqual(ids(["attendance"]), ["attendance-today"]);
-  assert.deepEqual(ids(["attendance", "students"]), ["attendance-today", "students-page-1", "classes"]);
-  assert.ok(!ids(["attendance", "students"]).some((id) => id.startsWith("fees")), "a teacher gets no fee lists");
-  assert.deepEqual(ids(["income"]), ["fees-due-list", "fees-active-list", "fees-payments-page-1", "income-categories", "income-summary", "income-page-1", "classes"]);
+  assert.deepEqual(ids(["attendance", "students"]), ["attendance-today", "student-roster-1", "classes"]);
+  assert.deepEqual(ids(["income"]), ["income-categories", "income-summary", "income-page-1", "classes"]);
   assert.deepEqual(ids(["expenses"]), ["expenses-summary", "expenses-page-1"]);
 });
 
@@ -117,7 +112,7 @@ test("a refused request (403 for a plan or role) is skipped and the rest still l
   const { api, calls } = recordingApi({ failOn: "getHifzStudents" });
   const r = await runPrewarm(buildStaffTasks(api, () => true, "2026-12-14"), online);
   assert.equal(r.failed, 1);
-  assert.equal(r.done, 15);
+  assert.equal(r.done, 12);
   assert.equal(r.stopped, null);
   assert.ok(calls.indexOf("getDashboard()") > calls.indexOf("getHifzStudents()"), "tasks after the failed one still ran");
 });

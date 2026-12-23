@@ -59,7 +59,10 @@ export function StaffAttendance() {
         setEntryInputs(entries);
         setExitInputs(exits);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : c.loadFailed))
+      .catch((err) => {
+        setRows([]); // never another day's marks under this date
+        setError(err instanceof Error ? err.message : c.loadFailed);
+      })
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- c intentionally excluded, same reasoning as CallListView.tsx's load()
   }, [date]);

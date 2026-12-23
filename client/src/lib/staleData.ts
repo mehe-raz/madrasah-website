@@ -21,6 +21,11 @@ export function noteStaleRead(path: string, cachedAt: string): void {
   emit();
 }
 
+/** The server answered this one again: what is on screen is no longer old. */
+export function noteFreshRead(path: string): void {
+  if (seen.delete(path)) emit();
+}
+
 export function resetStaleReads(): void {
   if (seen.size === 0) return;
   seen.clear();

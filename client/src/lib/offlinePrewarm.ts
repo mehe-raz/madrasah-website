@@ -8,7 +8,8 @@ import { currentMonthInDhaka, todayInDhaka } from "./dhakaDate";
 import { canPrecacheNow, groupForOwner } from "./offlinePrecache";
 import { getOfflineOwner } from "./offlineSession";
 import { canAccess } from "./permissions";
-import { buildGuardianTasks, buildStaffTasks, runPrewarm, shouldRunPrewarm } from "./offlinePrewarmPlan";
+import { DATA_CHANGED_EVENT } from "./offlineFallback";
+import { buildGuardianTasks, buildStaffTasks, rosterTask, runPrewarm, shouldRunPrewarm } from "./offlinePrewarmPlan";
 
 const START_DELAY_MS = 8000; // after the page's own loads and the page-file download have started
 const STAMP_PREFIX = "madrasah:prewarm:";
@@ -61,7 +62,25 @@ async function start(ownerKey: string, role: string | undefined): Promise<void> 
   }
 }
 
+// After a fee or an admission the saved student list has the wrong due: fetch it
+// again (once, a few seconds after the last change) so the next offline fee is right.
+let refreshTimer: number | undefined;
+let refreshOwner: { key: string; role?: string } | null = null;
+function refreshRosterSoon(): void {
+  const owner = refreshOwner;
+  if (!owner?.role || !canAccess(owner.role, "students")) return;
+  window.clearTimeout(refreshTimer);
+  refreshTimer = window.setTimeout(() => {
+    void runPrewarm([rosterTask(api)], {
+      isOwnerStillActive: () => getOfflineOwner() === owner.key,
+      isOnline: () => navigator.onLine,
+    });
+  }, 5000);
+}
+
 export function requestPrewarm(ownerKey: string, role?: string): void {
   if (!import.meta.env.PROD) return; // no pre-download while developing
+  if (!refreshOwner) window.addEventListener(DATA_CHANGED_EVENT, refreshRosterSoon);
+  refreshOwner = { key: ownerKey, role };
   window.setTimeout(() => void start(ownerKey, role).catch(() => {}), START_DELAY_MS);
 }

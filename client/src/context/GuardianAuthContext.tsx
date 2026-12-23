@@ -47,6 +47,7 @@ export function GuardianAuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (identifier: string, password: string) => {
     const { user: u } = await api.guardian.login(identifier, password);
     activateOfflineOwner(`guardian:${u.id}`);
+    void api.guardian.me().catch(() => {}); // saved for an offline start
     setUser(u);
   }, []);
 

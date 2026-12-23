@@ -1,5 +1,9 @@
 const db = require("../db");
 
+// Ids being processed right now. sync_requests only knows FINISHED requests, so
+// a phone that gave up waiting and resent the same fee could run it twice.
+const inFlight = new Set();
+
 /**
  * Wraps a mutating route handler so that if the same request is resent
  * (identified by the client-generated X-Client-Request-Id header), the
@@ -23,6 +27,19 @@ function idempotent(handler) {
   return async function idempotentHandler(req, res, next) {
     const clientRequestId = req.get("X-Client-Request-Id");
     if (!clientRequestId) return handler(req, res, next);
+    // 503 = "try again shortly" for the outbox; by then the answer is stored.
+    if (inFlight.has(clientRequestId)) return res.status(503).json({ error: "Service temporarily unavailable" });
+    inFlight.add(clientRequestId);
+    try {
+      return await run(handler, clientRequestId, req, res, next);
+    } finally {
+      inFlight.delete(clientRequestId);
+    }
+  };
+}
+
+async function run(handler, clientRequestId, req, res, next) {
+    let saved;
 
     try {
       const existing = await db.get(
@@ -52,7 +69,7 @@ function idempotent(handler) {
       // always transient/environmental — NOT cached, so a retry after a
       // real server hiccup gets a fresh attempt instead of a frozen error.
       if (statusCode < 500) {
-        db.run(
+        saved = db.run(
           `INSERT INTO sync_requests ("clientRequestId", route, "statusCode", response, "createdAt")
            VALUES ($1, $2, $3, $4::jsonb, $5)
            ON CONFLICT ("clientRequestId") DO NOTHING`,
@@ -62,8 +79,9 @@ function idempotent(handler) {
       return originalJson(body);
     };
 
-    return handler(req, res, next);
-  };
+    const result = await handler(req, res, next);
+    await saved;
+    return result;
 }
 
 module.exports = { idempotent };

@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "../lib/api";
-import { useLanguage } from "./AppSettingsContext";
+import { useAppSettings, useLanguage } from "./AppSettingsContext";
 import { clearOfflineSessionData } from "../lib/offlineSession";
 import { activateOfflineOwner, countUnsyncedAfterFlush, removePushSubscription } from "../lib/sessionCleanup";
 import type { AuthUser } from "../types";
@@ -29,6 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const { tr } = useLanguage();
+  const { refreshSettings, refreshClassOptions, refreshClassTree } = useAppSettings();
 
   const refresh = useCallback(async () => {
     try {
@@ -48,8 +49,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     const { user: u } = await api.login(email, password);
     activateOfflineOwner(`staff:${u.id}`, u.role);
+    // Saves the session answer, so the very next opening works offline too.
+    void api.me().catch(() => {});
+    // These were refused before login; without them the class lists stay empty
+    // (and unsaved for offline) until the next reload.
+    void Promise.all([refreshSettings(), refreshClassOptions(), refreshClassTree()]);
     setUser(u);
-  }, []);
+  }, [refreshSettings, refreshClassOptions, refreshClassTree]);
 
   const register = useCallback(async (name: string, email: string, password: string) => {
     const { user: u } = await api.register(name, email, password);

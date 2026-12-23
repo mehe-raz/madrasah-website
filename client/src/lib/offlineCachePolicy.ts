@@ -8,6 +8,8 @@
  * would collect thousands of entries. Cheap to cap, expensive to forget.
  */
 
+import { isEssential } from "./offlineFallback.ts";
+
 export interface CacheMeta {
   path: string;
   /** ISO timestamp the response was stored */
@@ -46,6 +48,7 @@ export function pickEvictions(entries: CacheMeta[], opts: { now: number; pressur
   const alive: { path: string; time: number }[] = [];
 
   for (const e of entries) {
+    if (isEssential(e.path)) continue; // replaced on refresh, never expired
     const time = Date.parse(e.cachedAt);
     // An unreadable date counts as "very old": it cannot be trusted to be fresh.
     if (!Number.isFinite(time) || opts.now - time > maxAgeMs) evict.push(e.path);

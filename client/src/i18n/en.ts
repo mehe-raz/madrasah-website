@@ -58,7 +58,6 @@ export const en = {
     queuedForSync: "Saved offline — will sync when back online",
     updateAvailable: "A new version is available",
     updateRefresh: "Refresh",
-    studentFeeUseFees: "Student fees cannot be taken here while offline. Use the Fees page.",
     logoutPending:
       "{count} entries are not synced yet. If you log out they stay on this device and sync when you log in again online. Log out anyway?",
   },
@@ -438,6 +437,7 @@ export const en = {
     classShiftMapSaveFailed: "Failed to save assignments",
   },
   attendance: {
+    sheetNotSaved: "This day's sheet is not saved on this phone. Open it again when online.",
     notTaken: "Not taken",
     markFirst: "Mark at least one person first",
     title: "Attendance",
@@ -582,6 +582,9 @@ export const en = {
     amountMustBeInteger: "Amount must be a whole number (no decimals)",
   },
   income: {
+    feeOverDue: "Due is {due}, but you are taking {amount}. Take it anyway?",
+    feeWaiting: "{amount} was already collected from this student and is waiting to sync.",
+    feeFlagged: "The due was already zero. The payment is waiting for an admin's review.",
     title: "Income Management",
     total: "Total Income",
     allEntries: "All Entries",

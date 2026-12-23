@@ -84,7 +84,8 @@ import type {
 } from "../types";
 import { cacheGetResponse, getCachedGetResponse } from "./offlineCache";
 import { enqueueOutboxEntry, findPendingEdit, removeOutboxEntry, removeSupersededEntries } from "./offlineDb";
-import { noteStaleRead } from "./staleData";
+import { isServerDown, noteDataChanged } from "./offlineFallback";
+import { noteFreshRead, noteStaleRead } from "./staleData";
 import { todayInDhaka } from "./dhakaDate";
 import { PARA_PATH, diffForEdit, isEditRequest, mergeEditBodies } from "./syncPolicy";
 
@@ -128,7 +129,34 @@ export class NetworkError extends Error {
   }
 }
 
+/** A save on a very weak signal waits this long, then goes to the outbox (same request id). */
+const SAVE_TIMEOUT_MS = 25_000;
+/** A screen waits this long for the server before showing the saved copy, if there is one. */
+const READ_PATIENCE_MS = 12_000;
+
+/** GETs go through here: a slow server must not leave a screen empty when the phone has the data. */
 async function request<T>(path: string, options?: RequestInit & { clientRequestId?: string }): Promise<T> {
+  const method = (options?.method || "GET").toUpperCase();
+  if (method !== "GET") return send<T>(path, options);
+  const live = send<T>(path, options);
+  let timer: number | undefined;
+  const saved = new Promise<T>((resolve) => {
+    timer = window.setTimeout(async () => {
+      const cached = await getCachedGetResponse<T>(path).catch(() => undefined);
+      if (!cached) return; // nothing saved: keep waiting for the server
+      noteStaleRead(path, cached.cachedAt);
+      resolve(cached.value);
+    }, READ_PATIENCE_MS);
+  });
+  try {
+    return await Promise.race([live, saved]);
+  } finally {
+    window.clearTimeout(timer);
+    live.catch(() => {}); // a late failure after the saved copy was shown
+  }
+}
+
+async function send<T>(path: string, options?: RequestInit & { clientRequestId?: string }): Promise<T> {
   // Pulled out separately (rather than left inside the spread below) so a
   // caller-supplied id — used by requestOrQueue() to keep the SAME id
   // between the live attempt and the outbox entry — always wins, and so it
@@ -137,6 +165,20 @@ async function request<T>(path: string, options?: RequestInit & { clientRequestI
   const csrfToken = readCsrfToken();
   const method = (fetchOptions.method || "GET").toUpperCase();
   const isMutation = method !== "GET" && method !== "HEAD";
+
+  // No usable answer from the server (no connection, or the hosting layer
+  // says it is down): reads use the saved copy, saves can be queued.
+  const unreachable = async (cause: unknown): Promise<T> => {
+    if (!isMutation) {
+      const cached = await getCachedGetResponse<T>(path);
+      if (cached) {
+        // So the status bar can say how old what is on screen is.
+        noteStaleRead(path, cached.cachedAt);
+        return cached.value;
+      }
+    }
+    throw new NetworkError(cause);
+  };
 
   let res: Response;
   try {
@@ -153,18 +195,9 @@ async function request<T>(path: string, options?: RequestInit & { clientRequestI
   } catch (networkError) {
     // fetch() itself throwing (as opposed to resolving with a non-ok
     // status) means there was no round trip at all — offline, DNS failure,
-    // connection refused. Only THIS case falls back to the cache; a real
-    // HTTP error response from a reachable server should never be masked
-    // by stale data (see the res.ok check below, which does not fall back).
-    if (!isMutation) {
-      const cached = await getCachedGetResponse<T>(path);
-      if (cached) {
-        // So the status bar can say how old what is on screen is.
-        noteStaleRead(path, cached.cachedAt);
-        return cached.value;
-      }
-    }
-    throw new NetworkError(networkError);
+    // connection refused. A real error answer from our server is never masked
+    // by saved data (see the res.ok check below).
+    return unreachable(networkError);
   }
 
   if (res.status === 401) {
@@ -172,14 +205,23 @@ async function request<T>(path: string, options?: RequestInit & { clientRequestI
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
+    if (isServerDown(res.status, err.error)) return unreachable(new Error(`HTTP ${res.status}`));
     throw new Error(err.error || `HTTP ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
-  const data = (await res.json()) as T;
-  if (!isMutation) {
+  let data: T;
+  try {
+    data = (await res.json()) as T;
+  } catch (e) {
+    // The connection broke halfway through the answer. A resend is safe: same request id.
+    return unreachable(e);
+  }
+  if (isMutation) noteDataChanged(path);
+  else {
     // Fire-and-forget: caching is a courtesy for the next offline visit,
     // never something the current request should wait on or fail over.
     cacheGetResponse(path, data).catch(() => {});
+    noteFreshRead(path);
   }
   return data;
 }
@@ -232,6 +274,7 @@ async function requestOrQueue<T>(
       method,
       body: JSON.stringify(body),
       clientRequestId,
+      signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
     });
     // A sheet saved live replaces any older queued copy of it.
     await removeSupersededEntries(path, body, startedAt).catch(() => {});

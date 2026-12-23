@@ -6,12 +6,14 @@ import { SkeletonCardList, SkeletonTableRows } from "../components/Skeleton";
 import { StatCard } from "../components/StatCard";
 import { StudentPicker } from "../components/StudentPicker";
 import { Button } from "../components/ui/Button";
-import { useAppSettings } from "../context/AppSettingsContext";
+import { useAppSettings, useLanguage } from "../context/AppSettingsContext";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { api, NetworkError } from "../lib/api";
+import { FlaggedPayments } from "../components/FlaggedPayments";
+import { api } from "../lib/api";
 import { classTreeLeafLabel } from "../lib/classTree";
 import { todayInDhaka } from "../lib/dhakaDate";
 import { fmt } from "../lib/fmt";
+import { getOutboxEntriesFor } from "../lib/offlineDb";
 import { C } from "../theme/colors";
 import type { IncomeEntry, Payment, Student } from "../types";
 
@@ -20,6 +22,8 @@ const METHODS = ["Cash", "bKash", "Nagad", "Bank"];
 export function Income() {
   const { t, classTree } = useAppSettings();
   const isMobile = useMediaQuery("(max-width: 768px)");
+  const { tr } = useLanguage();
+  const [reviewKey, setReviewKey] = useState(0);
   const [tab, setTab] = useState<"list" | "add" | "student">("list");
   const [entries, setEntries] = useState<IncomeEntry[]>([]);
   // Full, uncapped class list (server-side distinct query) for the class
@@ -37,6 +41,19 @@ export function Income() {
   const [editRow, setEditRow] = useState<IncomeEntry | null>(null);
   const [msg, setMsg] = useState("");
   const [saving, setSaving] = useState(false);
+  // Fees for the chosen student that are still only on this phone.
+  const [waitingFee, setWaitingFee] = useState(0);
+  const pickStudent = async (s: Student) => {
+    const queued = await getOutboxEntriesFor("/payments", "POST").catch(() => []);
+    const waiting = queued.reduce((sum, e) => {
+      const b = e.body as { studentId?: number; amount?: number };
+      return b.studentId === s.id ? sum + Number(b.amount || 0) : sum;
+    }, 0);
+    setWaitingFee(waiting);
+    setSelectedStudent(s);
+    const due = Math.max(0, s.due - waiting);
+    setStudentForm((f) => ({ ...f, studentId: s.id, amount: String(due > 0 ? due : waiting ? "" : s.fee) }));
+  };
   const [loading, setLoading] = useState(true);
   // Phase 8D fee-due-reminder (manual/on-demand — see api.sendDueReminders).
   const [sendingReminders, setSendingReminders] = useState(false);
@@ -188,16 +205,27 @@ export function Income() {
       setMsg("পরিমাণ পূর্ণ সংখ্যা হতে হবে (দশমিক ছাড়া)");
       return;
     }
+    // More than the known due: usually a second collection or a wrong amount.
+    const due = Math.max(0, student.due - waitingFee);
+    if (amount > due && !confirm(tr("income.feeOverDue", { due: fmt(due), amount: fmt(amount) }))) return;
     setSaving(true);
     setMsg("");
     try {
-      const entry = await api.createIncome({
-        category: "Student Fee",
-        amount,
-        method: studentForm.method,
-        studentId: student.id,
-        note: `Fee from ${student.name}`,
-      });
+      // /payments, not /income: it can be queued offline, and a fee for a due
+      // that is already 0 goes to the admin's review list instead of being lost.
+      const { data: entry } = await api.createPaymentOrQueue({ studentId: student.id, amount, method: studentForm.method });
+      setStudentForm({ ...studentForm, studentId: 0, amount: "" });
+      setSelectedStudent(null);
+      setWaitingFee(0);
+      if (!entry) {
+        setMsg(t.offline.queuedForSync);
+        return;
+      }
+      if (entry.status === "Flagged") {
+        setMsg(t.income.feeFlagged);
+        setReviewKey((k) => k + 1);
+        return;
+      }
       setShowReceipt({
         id: entry.id,
         student: student.name,
@@ -209,12 +237,10 @@ export function Income() {
         status: "Completed",
         category: "Student Fee",
       });
-      setStudentForm({ ...studentForm, amount: "" });
       setMsg("Student fee saved. Receipt is ready.");
       load();
     } catch (e) {
-      if (e instanceof NetworkError) setMsg(t.offline.studentFeeUseFees);
-      else setMsg(e instanceof Error ? e.message : "Student fee save failed");
+      setMsg(e instanceof Error ? e.message : "Student fee save failed");
     } finally {
       setSaving(false);
     }
@@ -293,6 +319,8 @@ export function Income() {
           <StatCard key={b.cat} label={b.cat} value={fmt(b.total)} icon="clipboard" color={C.teal} />
         ))}
       </div>
+
+      <FlaggedPayments key={reviewKey} onResolved={() => void load()} />
 
       <div style={{ display: "flex", gap: 4, background: C.slateL, borderRadius: 10, padding: 4, marginBottom: 16, flexWrap: "wrap", width: "fit-content" }}>
         {(["list", "add", "student"] as const).map((id) => (
@@ -445,12 +473,15 @@ export function Income() {
             <StudentPicker
               value={selectedStudent}
               classFilter={studentForm.className || undefined}
-              onSelect={(s) => {
-                setSelectedStudent(s);
-                setStudentForm({ ...studentForm, studentId: s.id, amount: String(s.due > 0 ? s.due : s.fee) });
-              }}
+              onSelect={(s) => void pickStudent(s)}
             />
           </div>
+          {selectedStudent && (
+            <div className={`alert ${waitingFee > 0 ? "alert--amber" : "alert--sky"}`}>
+              {t.fees.currentDue}: {fmt(Math.max(0, selectedStudent.due - waitingFee))}
+              {waitingFee > 0 && <div>{tr("income.feeWaiting", { amount: fmt(waitingFee) })}</div>}
+            </div>
+          )}
           <label style={{ fontSize: 12, color: C.muted }}>Amount / পরিমাণ</label>
           <input type="number" step="1" min="1" placeholder="Amount" value={studentForm.amount} onChange={(e) => setStudentForm({ ...studentForm, amount: e.target.value })} style={{ ...fieldStyle, marginBottom: 12 }} />
           <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>

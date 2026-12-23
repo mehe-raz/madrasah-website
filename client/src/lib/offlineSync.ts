@@ -11,6 +11,7 @@ import {
   removeSupersededEntries,
   updateOutboxEntryStatus,
 } from "./offlineDb";
+import { noteDataChanged } from "./offlineFallback";
 import { getOfflineOwner } from "./offlineSession";
 import { bodyToSend, classifyResponse, skippedCount } from "./syncPolicy";
 
@@ -81,6 +82,7 @@ async function sendAll(): Promise<FlushResult> {
       if (outcome === "synced") {
         await removeOutboxEntry(entry.clientRequestId);
         await removeSupersededEntries(entry.path, entry.body, entry.createdAt);
+        noteDataChanged(entry.path);
         synced += 1;
         continue;
       }

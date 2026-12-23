@@ -12,7 +12,18 @@
  */
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { exceedsEntryLimit, isStoragePressure, pickEvictions, type CacheMeta } from "./offlineCachePolicy";
+import {
+  ROSTER_PAGE_SIZE,
+  answerFromRoster,
+  blankSheet,
+  blankSheetRequest,
+  needsRoster,
+  pickSheetSource,
+  rosterPath,
+} from "./offlineFallback";
+import { todayInDhaka } from "./dhakaDate";
 import { getStorageStatus } from "./storagePersistence";
+import type { Student } from "../types";
 
 interface CacheEntry {
   path: string;
@@ -115,9 +126,45 @@ export async function pruneGetCache(now: number = Date.now()): Promise<number> {
   }
 }
 
+/** Every student saved by offlinePrewarmPlan's "student-roster" task, or nothing. */
+async function readRoster(): Promise<{ students: Student[]; cachedAt: string } | undefined> {
+  const db = await getDb();
+  const byId = new Map<number, Student>();
+  let cachedAt = "";
+  let pages = 1;
+  for (let page = 1; page <= pages; page += 1) {
+    const entry = await db.get("get-cache", rosterPath(page));
+    if (!entry) {
+      if (page === 1) return undefined;
+      continue; // an interrupted download: better most students than none
+    }
+    const value = entry.value as { items?: Student[]; total?: number };
+    if (page === 1) pages = Math.ceil((value.total ?? 0) / ROSTER_PAGE_SIZE);
+    for (const s of value.items ?? []) if (!byId.has(s.id)) byId.set(s.id, s);
+    if (!cachedAt || entry.cachedAt < cachedAt) cachedAt = entry.cachedAt;
+  }
+  return { students: [...byId.values()], cachedAt };
+}
+
+/** The saved answer for this request, or one built from the saved lists (offlineFallback.ts). */
 export async function getCachedGetResponse<T>(path: string): Promise<CachedResponse<T> | undefined> {
   const db = await getDb();
   const entry = await db.get("get-cache", path);
-  if (!entry) return undefined;
-  return { value: entry.value as T, cachedAt: entry.cachedAt };
+  if (needsRoster(path)) {
+    const roster = await readRoster();
+    // The newer of the two; an exact copy of one student also has the photo.
+    if (roster && (!entry || (path.includes("?") && roster.cachedAt > entry.cachedAt))) {
+      const value = answerFromRoster(path, roster.students);
+      if (value !== undefined) return { value: value as T, cachedAt: roster.cachedAt };
+    }
+  }
+  if (entry) return { value: entry.value as T, cachedAt: entry.cachedAt };
+
+  const sheet = blankSheetRequest(path, todayInDhaka());
+  if (sheet) {
+    const source = pickSheetSource((await db.getAllKeys("get-cache")) as string[], sheet);
+    const saved = source ? await db.get("get-cache", source) : undefined;
+    if (saved) return { value: blankSheet(saved.value, sheet) as T, cachedAt: saved.cachedAt };
+  }
+  return undefined;
 }

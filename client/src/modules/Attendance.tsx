@@ -141,6 +141,7 @@ export function Attendance() {
 
   const load = useCallback(() => {
     api.getAttendance({ dept, date }).then((res) => {
+      setError("");
       setAtt(res.students);
       setDate(res.date);
       const entries: Record<number, string> = {};
@@ -151,8 +152,14 @@ export function Attendance() {
       });
       setEntryInputs(entries);
       setExitInputs(exits);
+    }).catch(() => {
+      // Never leave another day's marks on screen under this date.
+      setAtt([]);
+      setEntryInputs({});
+      setExitInputs({});
+      setError(t.attendance.sheetNotSaved);
     });
-  }, [dept, date]);
+  }, [dept, date, t]);
 
   useEffect(() => {
     load();
