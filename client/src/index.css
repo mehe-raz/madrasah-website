@@ -308,6 +308,27 @@ img {
   color: #f87171;
 }
 
+.camera-feed__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+.camera-feed__quality {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.camera-feed__note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
 /* Dashboard camera status widget */
 .camera-status-row {
   display: flex;

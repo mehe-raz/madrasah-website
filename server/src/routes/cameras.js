@@ -13,6 +13,7 @@
 //     GET    /                     — list all cameras
 //     POST   /                     — add a camera
 //     PATCH  /:id                  — update camera fields / active toggle
+//     POST   /:id/turn             — move an Imou camera one step
 //   Imou account (cameras straight from the Imou cloud, docs/CAMERA_GUIDE.md):
 //     GET    /imou                 — is an account connected (never the secret)
 //     PUT    /imou                 — check App ID + App Secret, then save
@@ -40,6 +41,7 @@ const {
   cameraBridgeUpdateSchema,
   cameraCreateSchema,
   cameraUpdateSchema,
+  cameraTurnSchema,
   imouAccountSchema,
 } = require("../lib/cameraSchemas");
 const { STREAM_TOKEN_TTL, signStreamToken, mediaLink } = require("../lib/cameraStreamAuth");
@@ -431,7 +433,13 @@ router.get("/:id/stream-url", withImou(async (req, res) => {
     return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
   }
   if (camera.source === "imou") {
-    const address = await imou.liveAddress(await imouAccount(), camera.imouDeviceId, camera.imouChannelId || "0");
+    const quality = req.query.quality === "hd" ? "hd" : "sd";
+    const address = await imou.liveAddress(
+      await imouAccount(),
+      camera.imouDeviceId,
+      camera.imouChannelId || "0",
+      quality
+    );
     return res.json({
       streamUrl: mediaLink(camera.id, address, signStreamToken(camera.id)),
       stopAfter: IMOU_STOP_AFTER,
@@ -467,6 +475,17 @@ router.get("/:id/stream-url", withImou(async (req, res) => {
     // The player stops itself just before the link does.
     stopAfter: STREAM_TOKEN_TTL - 15,
   });
+}));
+
+// Not in the audit log: it is pressed many times in a row and changes no record.
+router.post("/:id/turn", validate(cameraTurnSchema), withImou(async (req, res) => {
+  const camera = await db.get(
+    `SELECT "imouDeviceId", "imouChannelId" FROM cameras WHERE id = $1 AND active = true AND source = 'imou'`,
+    [Number(req.params.id)]
+  );
+  if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
+  await imou.turn(await imouAccount(), camera.imouDeviceId, camera.imouChannelId || "0", req.body.direction);
+  res.json({ ok: true });
 }));
 
 // ── Camera Events routes (Phase 8) ───────────────────────────────────────────

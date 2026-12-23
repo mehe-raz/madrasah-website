@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { sign, findRegion, listDevices, liveAddress, _tokens } from "../imouCloud.js";
+import { sign, findRegion, listDevices, liveAddress, turn, _tokens } from "../imouCloud.js";
 
 const ok = (data) => ({ code: "0", msg: "ok", data });
 const account = { appId: "lcdTEST", appSecret: "secret-value", region: "fk" };
@@ -77,7 +77,7 @@ describe("Imou cloud", () => {
       }),
     });
     expect(await liveAddress(account, "SN1", "0")).toBe("https://live.example/sd.m3u8");
-    await liveAddress(account, "SN1", "0");
+    expect(await liveAddress(account, "SN1", "0", "hd")).toBe("https://live.example/hd.m3u8");
     // The token is fetched once and no second address is created.
     expect(methods()).toEqual(["accessToken", "getLiveStreamInfo", "getLiveStreamInfo"]);
   });
@@ -89,6 +89,23 @@ describe("Imou cloud", () => {
       bindDeviceLive: ({ params }) => ok({ liveStatus: 1, streams: [{ streamId: params.streamId, hls: "http://live.example/new.m3u8" }] }),
     });
     expect(await liveAddress(account, "SN1", "0")).toBe("http://live.example/new.m3u8");
+  });
+
+  it("turns the camera one step", async () => {
+    fakeImou({ accessToken: ok({ accessToken: "At_1", expireTime: 259176 }), "v2/device.service.invoke": ok({ outputData: {} }) });
+    await turn(account, "SN1", "0", "left");
+    expect(calls.at(-1).body.params).toMatchObject({ serviceId: "ptz.aim.step", deviceId: "SN1", channelId: "0", inputData: { operator: "1" } });
+  });
+
+  it("uses the other way to turn when the model needs it, and says when it cannot turn", async () => {
+    const accessToken = ok({ accessToken: "At_1", expireTime: 259176 });
+    fakeImou({ accessToken, "v2/device.service.invoke": ({ params }) => (params.serviceId === "ptz.aim.step" ? { code: "DV2116" } : ok({})) });
+    await turn(account, "SN1", "0", "down");
+    expect(calls.at(-1).body.params).toMatchObject({ serviceId: "ptz.aim.relative", inputData: { horizontal: "0", vertical: "-0.5" } });
+    fakeImou({ accessToken, "v2/device.service.invoke": { code: "DV2003" } });
+    await expect(turn(account, "SN1", "0", "up")).rejects.toThrow("ঘোরানো যায় না");
+    fakeImou({ accessToken, "v2/device.service.invoke": { code: "DV2103" } });
+    await expect(turn(account, "SN1", "0", "up")).rejects.toThrow("অফলাইন");
   });
 
   it("gets a new token when Imou drops the old one", async () => {

@@ -122,6 +122,8 @@ const imouAccountSchema = z.object({
   appSecret: z.string().trim().min(1).max(200),
 });
 
+const cameraTurnSchema = z.object({ direction: z.enum(["left", "right", "up", "down"]) });
+
 const cameraUpdateSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   location: z.string().trim().max(200).optional(),
@@ -170,6 +172,7 @@ module.exports = {
   cameraBridgeUpdateSchema,
   cameraCreateSchema,
   cameraUpdateSchema,
+  cameraTurnSchema,
   imouAccountSchema,
   cameraEventSchema,
   CAMERA_EVENT_TYPES,

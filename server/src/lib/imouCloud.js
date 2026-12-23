@@ -18,7 +18,12 @@ const HOSTS = {
   fk: "openapi-fk.easy4ip.com",
   or: "openapi-or.easy4ip.com",
 };
-const SD_STREAM = 1; // 0 = HD, 1 = SD (small picture, saves the free data)
+const STREAMS = { hd: 0, sd: 1 }; // Imou makes both; SD is small and saves the free data
+// One press moves the camera one step. Some models only take a relative move
+// (speed and time); which one is tried second, as Imou's own integration does.
+const STEP = { left: "1", right: "2", up: "3", down: "4" };
+const RELATIVE = { left: ["-0.5", "0"], right: ["0.5", "0"], up: ["0", "0.5"], down: ["0", "-0.5"] };
+const NO_STEP = new Set(["DV1019", "DV1026", "DV2001", "DV2003", "DV2004", "DV2116"]);
 const TOKEN_GONE = new Set(["TK1002", "TK1003"]);
 const NO_LIVE_YET = new Set(["LV1002", "LV1005"]);
 
@@ -34,6 +39,9 @@ const MESSAGES = {
   OP1009: "এই ক্যামেরা দেখার অনুমতি নেই — Imou অ্যাপের মালিক অ্যাকাউন্ট দিয়ে যুক্ত করুন",
   LV1004: "ক্যামেরার ভিডিও এনক্রিপশন চালু আছে — Imou অ্যাপে ক্যামেরার সেটিংস থেকে বন্ধ করুন",
   DV1047: "ক্যামেরার ভিডিও এনক্রিপশন চালু আছে — Imou অ্যাপে ক্যামেরার সেটিংস থেকে বন্ধ করুন",
+  DV2011: "এই ক্যামেরা ঘোরানোর অনুমতি নেই — Imou অ্যাপের মালিক অ্যাকাউন্ট দিয়ে যুক্ত করুন",
+  DV2102: "ক্যামেরা অফলাইন — বিদ্যুৎ ও ওয়াই-ফাই দেখুন",
+  DV2103: "ক্যামেরা অফলাইন — বিদ্যুৎ ও ওয়াই-ফাই দেখুন",
   LV1008: "Imou-র ডেভেলপার পাতায় আপনার প্রোফাইল সম্পূর্ণ করতে হবে",
   OP1011: "Imou-র ফ্রি ব্যবহারের সীমা শেষ হয়েছে",
   OP1013: "Imou-র ফ্রি ব্যবহারের সীমা শেষ হয়েছে",
@@ -150,15 +158,15 @@ async function listDevices(account) {
   return found;
 }
 
-function pickAddress(streams) {
+function pickAddress(streams, quality) {
   const usable = (streams || []).filter((s) => /^https?:\/\//.test(s?.hls || ""));
-  const score = (s) => (Number(s.streamId) === SD_STREAM ? 2 : 0) + (s.hls.startsWith("https:") ? 1 : 0);
+  const score = (s) => (Number(s.streamId) === STREAMS[quality] ? 2 : 0) + (s.hls.startsWith("https:") ? 1 : 0);
   return usable.sort((a, b) => score(b) - score(a))[0]?.hls || null;
 }
 
-async function existingAddress(account, camera) {
+async function existingAddress(account, camera, quality) {
   try {
-    return pickAddress((await call(account, "getLiveStreamInfo", camera)).streams);
+    return pickAddress((await call(account, "getLiveStreamInfo", camera)).streams, quality);
   } catch (e) {
     if (NO_LIVE_YET.has(e.code)) return null;
     throw e;
@@ -166,21 +174,39 @@ async function existingAddress(account, camera) {
 }
 
 /** The camera's live (HLS) address, created the first time. A secret: never send it to a browser. */
-async function liveAddress(account, deviceId, channelId) {
+async function liveAddress(account, deviceId, channelId, quality = "sd") {
   const camera = { deviceId, channelId };
-  const ready = await existingAddress(account, camera);
+  const ready = await existingAddress(account, camera, quality);
   if (ready) return ready;
 
   let made = null;
   try {
-    made = await call(account, "bindDeviceLive", { ...camera, streamId: SD_STREAM });
+    made = await call(account, "bindDeviceLive", { ...camera, streamId: STREAMS[quality] });
   } catch (e) {
     if (e.code !== "LV1001") throw e; // someone else made it a moment ago
   }
   if (made?.liveStatus === 3) throw new ImouError("FL1002");
-  const address = pickAddress(made?.streams) || (await existingAddress(account, camera));
+  const address = pickAddress(made?.streams, quality) || (await existingAddress(account, camera, quality));
   if (!address) throw new ImouError("EMPTY", "ক্যামেরার ভিডিওর ঠিকানা পাওয়া যায়নি, একটু পরে আবার চেষ্টা করুন");
   return address;
 }
 
-module.exports = { sign, findRegion, listDevices, liveAddress, ImouError, _tokens: tokens };
+/** Moves the camera one step: left, right, up or down. */
+async function turn(account, deviceId, channelId, direction) {
+  const move = (serviceId, inputData) =>
+    call(account, "v2/device.service.invoke", { deviceId, channelId, serviceId, inputData });
+  try {
+    await move("ptz.aim.step", { operator: STEP[direction], zoom: "1" });
+  } catch (e) {
+    if (!NO_STEP.has(e.code)) throw e;
+    const [horizontal, vertical] = RELATIVE[direction];
+    try {
+      await move("ptz.aim.relative", { horizontal, vertical, zoom: "0", duration: 500 });
+    } catch (e2) {
+      if (!NO_STEP.has(e2.code)) throw e2;
+      throw new ImouError(e2.code, "এই ক্যামেরা এদিকে ঘোরানো যায় না");
+    }
+  }
+}
+
+module.exports = { sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };

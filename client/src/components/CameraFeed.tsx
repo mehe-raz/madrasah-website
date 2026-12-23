@@ -12,29 +12,62 @@ import { api } from "../lib/api";
 import { C } from "../theme/colors";
 import { useLanguage } from "../context/AppSettingsContext";
 import { Button } from "./ui";
+import { Icons } from "../lib/icons";
+import type { CameraDirection, CameraQuality, CameraSource } from "../types";
 
 export interface CameraFeedProps {
   cameraId: number;
   name: string;
   location: string;
   active: boolean;
+  source: CameraSource;
 }
 
 type FeedState = "idle" | "loading" | "playing" | "ended" | "error";
 
-export function CameraFeed({ cameraId, name, location, active }: CameraFeedProps) {
+export function CameraFeed({ cameraId, name, location, active, source }: CameraFeedProps) {
   const { t } = useLanguage();
   const c = t.cameras;
   const videoRef = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<FeedState>("idle");
   const [error, setError] = useState("");
+  const [quality, setQuality] = useState<CameraQuality>("hd");
+  const [turning, setTurning] = useState(false);
+  const [turnError, setTurnError] = useState("");
+  const canControl = active && source === "imou";
 
   const watching = active && (state === "loading" || state === "playing");
 
   const start = () => {
     setError("");
+    setTurnError("");
     setState("loading");
   };
+
+  const changeQuality = (next: CameraQuality) => {
+    if (next === quality) return;
+    setQuality(next);
+    if (state !== "idle") start();
+  };
+
+  const turn = async (direction: CameraDirection) => {
+    setTurning(true);
+    setTurnError("");
+    try {
+      await api.cameras.turn(cameraId, direction);
+    } catch (err) {
+      setTurnError(err instanceof Error ? err.message : c.turnFailed);
+    } finally {
+      setTurning(false);
+    }
+  };
+
+  const arrows: [CameraDirection, string, typeof Icons.chevronLeft][] = [
+    ["left", c.turnLeft, Icons.chevronLeft],
+    ["up", c.turnUp, Icons.chevronUp],
+    ["down", c.turnDown, Icons.chevronDown],
+    ["right", c.turnRight, Icons.chevronRight],
+  ];
 
   useEffect(() => {
     if (!watching) return;
@@ -44,6 +77,7 @@ export function CameraFeed({ cameraId, name, location, active }: CameraFeedProps
     let cancelled = false;
     let hls: Hls | null = null;
     let timer = 0;
+    const streamError = source === "imou" && quality === "hd" ? c.hdError : c.streamError;
     const fail = (message: string) => {
       if (cancelled) return;
       setError(message);
@@ -53,7 +87,7 @@ export function CameraFeed({ cameraId, name, location, active }: CameraFeedProps
     (async () => {
       let link: { streamUrl: string; stopAfter: number };
       try {
-        link = await api.cameras.getStreamUrl(cameraId);
+        link = await api.cameras.getStreamUrl(cameraId, quality);
       } catch (err) {
         return fail(err instanceof Error ? err.message : c.streamUrlFailed);
       }
@@ -75,12 +109,12 @@ export function CameraFeed({ cameraId, name, location, active }: CameraFeedProps
           levelLoadingRetryDelay: 1500,
         });
         hls.on(HlsLib.Events.ERROR, (_evt, data) => {
-          if (data.fatal) fail(c.streamError);
+          if (data.fatal) fail(streamError);
         });
         hls.loadSource(link.streamUrl);
         hls.attachMedia(video);
       } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.onerror = () => fail(c.streamError);
+        video.onerror = () => fail(streamError);
         video.src = link.streamUrl;
       } else {
         fail(c.hlsUnsupported);
@@ -96,7 +130,7 @@ export function CameraFeed({ cameraId, name, location, active }: CameraFeedProps
       video.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- texts only; a language change must not restart the video
-  }, [cameraId, watching]);
+  }, [cameraId, watching, quality, source]);
 
   return (
     <div className="camera-feed">
@@ -141,6 +175,34 @@ export function CameraFeed({ cameraId, name, location, active }: CameraFeedProps
           />
         )}
       </div>
+
+      {canControl && (
+        <div className="camera-feed__controls">
+          {watching &&
+            arrows.map(([direction, label, Icon]) => (
+              <Button key={direction} aria-label={label} title={label} disabled={turning} onClick={() => turn(direction)}>
+                <Icon size={18} />
+              </Button>
+            ))}
+          <span className="camera-feed__quality">
+            {(["hd", "sd"] as const).map((q) => (
+              <Button
+                key={q}
+                variant={quality === q ? "sky" : "outline"}
+                aria-pressed={quality === q}
+                onClick={() => changeQuality(q)}
+              >
+                {q === "hd" ? c.qualityHd : c.qualitySd}
+              </Button>
+            ))}
+          </span>
+          {watching && (
+            <p className={turnError ? "camera-feed__note camera-feed__overlay--error" : "camera-feed__note"} role="status">
+              {turnError || c.turnHint}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

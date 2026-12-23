@@ -1097,6 +1097,8 @@ export interface CameraEvent {
 // Camera — "bridge": an RTSP source on the institution's own computer;
 // "imou": straight from the Imou cloud (docs/CAMERA_GUIDE.md).
 export type CameraSource = "bridge" | "imou";
+export type CameraQuality = "hd" | "sd";
+export type CameraDirection = "left" | "right" | "up" | "down";
 
 export interface Camera {
   id: number;

@@ -1673,6 +1673,15 @@ export const en = {
     watch: "Watch",
     watchAgain: "Watch again",
     stopWatching: "Stop",
+    turnLeft: "Turn left",
+    turnRight: "Turn right",
+    turnUp: "Turn up",
+    turnDown: "Turn down",
+    turnHint: "The camera turns at once; the video shows it a few seconds later",
+    turnFailed: "The camera could not be turned",
+    qualityHd: "HD (clear)",
+    qualitySd: "SD (less data)",
+    hdError: "HD video is not coming, press SD below and watch again",
     autoStopped: "Stopped by itself to save data",
 
     // Camera list

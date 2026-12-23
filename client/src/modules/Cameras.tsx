@@ -908,6 +908,7 @@ export function Cameras() {
                 name={cam.name}
                 location={cam.location}
                 active={cam.active}
+                source={cam.source}
               />
             ))}
           </div>

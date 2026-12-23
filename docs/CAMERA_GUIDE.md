@@ -55,7 +55,9 @@ App Secret কাউকে পাঠাবেন না, চ্যাটেও �
 
 - `server/src/lib/imouCloud.js`: Imou API। `lib/secretBox.js`: এনক্রিপশন।
 - `routes/cameraStream.js`: দুই পথের ভিডিওই এই সার্ভার হয়ে যায়, তাই আসল ঠিকানা
-  ব্রাউজারে যায় না। Render ও Vercel-এর ডাটা খরচ হয়; সে জন্যই ছোট ছবি (SD),
+  ব্রাউজারে যায় না। Render ও Vercel-এর ডাটা খরচ হয়; সে জন্যই SD বেছে নেওয়ার বোতাম আছে (শুরুতে HD),
   "দেখুন" না চাপলে কিছু চলে না, আর নিজে থেকে বন্ধ হয়।
+- Imou ক্যামেরা ঘোরানো: `POST /api/cameras/:id/turn` (`ptz.aim.step`, না চললে
+  `ptz.aim.relative`)।
 - টেবিল: `cameras.source`, `"imouDeviceId"`, `"imouChannelId"`, আর `imou_account`।
 - ভিডিওর লিংক এক ক্যামেরা ও এক প্রতিষ্ঠানের জন্য, ১০ মিনিট চলে।

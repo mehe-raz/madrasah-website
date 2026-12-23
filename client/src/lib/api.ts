@@ -80,7 +80,9 @@ import type {
   CameraBridgeCreateResponse,
   CameraBridgeRegenResponse,
   Camera,
+  CameraDirection,
   CameraEvent,
+  CameraQuality,
   ImouAccount,
   ImouDevice,
 } from "../types";
@@ -1641,7 +1643,10 @@ export const api = {
     imouDevices: () => request<ImouDevice[]>("/cameras/imou/devices"),
 
     // A short-lived signed link to the video, and after how many seconds to stop.
-    getStreamUrl: (id: number) => request<{ streamUrl: string; stopAfter: number }>(`/cameras/${id}/stream-url`),
+    getStreamUrl: (id: number, quality: CameraQuality) =>
+      request<{ streamUrl: string; stopAfter: number }>(`/cameras/${id}/stream-url?quality=${quality}`),
+    turn: (id: number, direction: CameraDirection) =>
+      request<{ ok: boolean }>(`/cameras/${id}/turn`, { method: "POST", body: JSON.stringify({ direction }) }),
 
     // Phase 8 — event timeline + acknowledge.
     listEvents: (params?: { cameraId?: number; unacknowledgedOnly?: boolean; limit?: number }) => {

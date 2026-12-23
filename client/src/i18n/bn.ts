@@ -1694,6 +1694,15 @@ export const bn = {
     watch: "দেখুন",
     watchAgain: "আবার দেখুন",
     stopWatching: "বন্ধ করুন",
+    turnLeft: "বাঁয়ে ঘোরান",
+    turnRight: "ডানে ঘোরান",
+    turnUp: "ওপরে ঘোরান",
+    turnDown: "নিচে ঘোরান",
+    turnHint: "ক্যামেরা ঘোরে সঙ্গে সঙ্গে, ভিডিওতে দেখা যায় কয়েক সেকেন্ড পরে",
+    turnFailed: "ক্যামেরা ঘোরানো যায়নি",
+    qualityHd: "HD (পরিষ্কার)",
+    qualitySd: "SD (কম ডাটা)",
+    hdError: "HD ভিডিও আসছে না, নিচে SD চেপে আবার দেখুন",
     autoStopped: "ইন্টারনেট বাঁচাতে নিজে থেকে বন্ধ হয়েছে",
 
     // Camera list
