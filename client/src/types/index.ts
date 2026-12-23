@@ -471,6 +471,8 @@ export interface User {
   email?: string;
   role: string;
   isProtected?: boolean;
+  /** Second login code turned on (docs/TWO_FACTOR.md). */
+  twoFactor?: boolean;
   // Only present on rows where role === "Teacher" — see
   // lib/teacherScope.js on the server for how this scopes their access.
   assignedClasses?: string[];

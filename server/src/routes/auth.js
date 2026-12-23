@@ -11,6 +11,7 @@ const { passwordPolicyError } = require("../lib/passwordPolicy");
 const { validate } = require("../middleware/validate");
 const { registerSchema, loginSchema, forgotPasswordSchema, resetPasswordSchema } = require("../lib/authSchemas");
 const { recordAudit } = require("../lib/auditLog");
+const { useCode } = require("../lib/twoFactor");
 
 const router = express.Router();
 const SALT_ROUNDS = 12;
@@ -122,8 +123,44 @@ router.post("/register", validate(registerSchema), async (req, res) => {
   }
 });
 
+// A wrong password and a wrong second code count together towards the same lock.
+async function refuseLogin(res, row, { status, error }) {
+  // Counted by the database, so many guesses at the same moment can't share one count.
+  const { attempts } = await db.get(
+    'UPDATE users SET "failedLoginAttempts" = "failedLoginAttempts" + 1 WHERE id = $1 RETURNING "failedLoginAttempts" AS attempts',
+    [row.id]
+  );
+  if (attempts >= MAX_FAILED_ATTEMPTS) {
+    const lockedUntil = new Date(Date.now() + LOCK_DURATION_MS).toISOString();
+    await db.run(
+      'UPDATE users SET "failedLoginAttempts" = 0, "lockedUntil" = $1 WHERE id = $2',
+      [lockedUntil, row.id]
+    );
+    await recordAudit({
+      action: "auth.account_locked",
+      actor: null,
+      entityType: "user",
+      entityId: row.id,
+      label: `Account locked after ${MAX_FAILED_ATTEMPTS} failed login attempts: ${row.email}`,
+      details: { email: row.email },
+    });
+    return res.status(423).json({
+      error: `Too many failed attempts. This account is now locked for ${Math.round(LOCK_DURATION_MS / 60000)} minutes.`,
+    });
+  }
+  await recordAudit({
+    action: "auth.login_failed",
+    actor: null,
+    entityType: "user",
+    entityId: row.id,
+    label: `Failed login attempt: ${row.email}`,
+    details: { email: row.email, attempts },
+  });
+  return res.status(status).json({ error });
+}
+
 router.post("/login", loginEdgeLimiter, loginLimiter, validate(loginSchema), async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password, code } = req.body;
   const row = await db.get('SELECT * FROM users WHERE email = $1', [email.trim().toLowerCase()]);
   if (!row?.passwordHash) return res.status(401).json({ error: "Invalid email or password" });
 
@@ -135,36 +172,15 @@ router.post("/login", loginEdgeLimiter, loginLimiter, validate(loginSchema), asy
   }
 
   const ok = await bcrypt.compare(password, row.passwordHash);
-  if (!ok) {
-    const attempts = (row.failedLoginAttempts || 0) + 1;
-    if (attempts >= MAX_FAILED_ATTEMPTS) {
-      const lockedUntil = new Date(Date.now() + LOCK_DURATION_MS).toISOString();
-      await db.run(
-        'UPDATE users SET "failedLoginAttempts" = 0, "lockedUntil" = $1 WHERE id = $2',
-        [lockedUntil, row.id]
-      );
-      await recordAudit({
-        action: "auth.account_locked",
-        actor: null,
-        entityType: "user",
-        entityId: row.id,
-        label: `Account locked after ${MAX_FAILED_ATTEMPTS} failed login attempts: ${row.email}`,
-        details: { email: row.email },
-      });
-      return res.status(423).json({
-        error: `Too many failed attempts. This account is now locked for ${Math.round(LOCK_DURATION_MS / 60000)} minutes.`,
-      });
-    }
-    await db.run('UPDATE users SET "failedLoginAttempts" = $1 WHERE id = $2', [attempts, row.id]);
-    await recordAudit({
-      action: "auth.login_failed",
-      actor: null,
-      entityType: "user",
-      entityId: row.id,
-      label: `Failed login attempt: ${row.email}`,
-      details: { email: row.email, attempts },
-    });
-    return res.status(401).json({ error: "Invalid email or password" });
+  if (!ok) return refuseLogin(res, row, { status: 401, error: "Invalid email or password" });
+
+  let codeKind = null;
+  if (row.totpEnabledAt) {
+    // Password was right: say so without a session, and leave the failure count as it is,
+    // otherwise someone who knows the password could reset it between code guesses.
+    if (!code) return res.json({ needCode: true });
+    codeKind = await useCode(row, code);
+    if (!codeKind) return refuseLogin(res, row, { status: 400, error: "কোড মেলেনি। অ্যাপে এখন যে কোড দেখাচ্ছে সেটা দিন।" });
   }
 
   if (row.failedLoginAttempts > 0 || row.lockedUntil) {
@@ -192,6 +208,7 @@ router.post("/login", loginEdgeLimiter, loginLimiter, validate(loginSchema), asy
     entityType: "user",
     entityId: user.id,
     label: `Logged in: ${user.name}`,
+    ...(codeKind ? { details: { secondCode: codeKind } } : {}),
   });
   res.json({ user });
 });

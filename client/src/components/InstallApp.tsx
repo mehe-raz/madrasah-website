@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
+import { isInstalledApp } from "../lib/appMode";
 import { Button } from "./ui/Button";
 
 interface InstallPromptEvent extends Event {
@@ -15,8 +16,8 @@ declare global {
 type Mode = "prompt" | "ios" | "hidden";
 
 function getMode(): Mode {
-  const nav = navigator as Navigator & { standalone?: boolean };
-  if (window.__appInstalled || nav.standalone || window.matchMedia("(display-mode: standalone)").matches) return "hidden";
+  const nav = navigator;
+  if (window.__appInstalled || isInstalledApp()) return "hidden";
   if (window.__installPrompt) return "prompt";
   // iPhone/iPad-এ beforeinstallprompt নেই; iPadOS নিজেকে Mac বলে পরিচয় দেয়।
   const isIos = /iphone|ipad|ipod/i.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1);

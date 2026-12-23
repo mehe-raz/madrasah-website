@@ -21,3 +21,6 @@ camera-bridge/raw-events.log
 
 # punches waiting to be sent by hardware-bridge
 hardware-bridge/pending-punches.json*
+
+# desktop (Windows app): build tools downloaded by npm run dist
+desktop/.cache/

@@ -13,6 +13,7 @@
  * new offline-capable screen later never requires a schema change here.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import { copyUnsentSoon, markStorageKnown, unsentToRestore } from "./desktopCopy";
 import { getOfflineOwner } from "./offlineSession";
 import { isSuperseded, needsNewRequestId, sortOldestFirst, forcedBody, onlyRows, type Mismatch } from "./syncPolicy";
 
@@ -66,9 +67,25 @@ function getDb(): Promise<IDBPDatabase<OfflineDBSchema>> {
         store.createIndex("by-status", "status");
         store.createIndex("by-createdAt", "createdAt");
       },
+    }).then(async (db) => {
+      await restoreFromCopy(db).catch((e) => console.warn("Restoring unsent entries failed:", e));
+      return db;
     });
   }
   return dbPromise;
+}
+
+/** Windows app: the browser storage was wiped, but the second copy still has the unsent entries. */
+async function restoreFromCopy(db: IDBPDatabase<OfflineDBSchema>): Promise<void> {
+  for (const entry of await unsentToRestore()) {
+    if (!(await db.get("outbox", entry.clientRequestId))) await db.put("outbox", entry);
+  }
+  markStorageKnown();
+}
+
+/** After every change below: the Windows app keeps a second copy of the whole outbox. */
+function changed(db: IDBPDatabase<OfflineDBSchema>): void {
+  copyUnsentSoon(() => db.getAll("outbox"));
 }
 
 export async function enqueueOutboxEntry(
@@ -78,6 +95,7 @@ export async function enqueueOutboxEntry(
   const ownerKey = getOfflineOwner() ?? undefined;
   const full: OutboxEntry = { ...entry, status: "pending", createdAt: new Date().toISOString(), ownerKey };
   await db.put("outbox", full);
+  changed(db);
   return full;
 }
 
@@ -102,6 +120,7 @@ export async function updateOutboxEntryStatus(
   const existing = await db.get("outbox", clientRequestId);
   if (!existing) return;
   await db.put("outbox", { ...existing, status, lastError, lastStatus, ...answer });
+  changed(db);
 }
 
 /** A sheet that was saved except for some people: only those stay, for a person to decide. */
@@ -111,11 +130,13 @@ export async function keepOnlyMismatches(clientRequestId: string, mismatches: Mi
   if (!existing) return;
   const body = onlyRows(existing.body, mismatches.map((m) => m.id ?? -1));
   await db.put("outbox", { ...existing, body, status: "failed", lastError: message, lastStatus: 409, mismatches });
+  changed(db);
 }
 
 export async function removeOutboxEntry(clientRequestId: string): Promise<void> {
   const db = await getDb();
   await db.delete("outbox", clientRequestId);
+  changed(db);
 }
 
 /** Everything still waiting to be sent, oldest first. Includes "syncing": an
@@ -143,6 +164,7 @@ export async function requeueOutboxEntry(clientRequestId: string, newId: string)
     await tx.store.put({ ...existing, clientRequestId: id, status: "pending", lastError: undefined, lastStatus: undefined });
   }
   await tx.done;
+  changed(db);
 }
 
 /** Drops older queued attendance sheets that a just-saved one fully covers. */
@@ -196,4 +218,5 @@ export async function forceOutboxEntry(clientRequestId: string, newId: string): 
     });
   }
   await tx.done;
+  changed(db);
 }

@@ -16,7 +16,8 @@ import type { AuthUser } from "../types";
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  /** true = the password was right, but the second code is still needed. */
+  login: (email: string, password: string, code?: string) => Promise<boolean>;
   register: (name: string, email: string, password: string) => Promise<void>;
   /** false = user chose to stay logged in (unsynced offline entries warning). */
   logout: () => Promise<boolean>;
@@ -48,8 +49,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refresh().finally(() => setLoading(false));
   }, [refresh]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const { user: u } = await api.login(email, password);
+  const login = useCallback(async (email: string, password: string, code?: string) => {
+    const answer = await api.login(email, password, code);
+    if (answer.needCode) return true;
+    const u = answer.user;
     activateOfflineOwner(`staff:${u.id}`, u.role);
     // Saves the session answer, so the very next opening works offline too.
     void api.me().catch(() => {});
@@ -57,6 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // (and unsaved for offline) until the next reload.
     void Promise.all([refreshSettings(), refreshClassOptions(), refreshClassTree()]);
     setUser(u);
+    return false;
   }, [refreshSettings, refreshClassOptions, refreshClassTree]);
 
   const register = useCallback(async (name: string, email: string, password: string) => {

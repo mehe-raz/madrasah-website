@@ -12,10 +12,18 @@ const registerSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+const code = z.string().trim().min(1, "Code is required").max(40);
+
 const loginSchema = z.object({
   email: z.string().trim().min(1, "Email is required").email("Enter a valid email address"),
   password: z.string().min(1, "Password is required"),
+  // Second login code; only asked for when the account has it turned on.
+  code: code.optional(),
 });
+
+const twoFactorPasswordSchema = z.object({ password: z.string().min(1, "Password is required") });
+const twoFactorCodeSchema = z.object({ code });
+const twoFactorOffSchema = twoFactorPasswordSchema.extend({ code });
 
 const forgotPasswordSchema = z.object({
   email: z.string().trim().min(1, "Email is required").email("Enter a valid email address"),
@@ -33,4 +41,4 @@ const resetPasswordSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
-module.exports = { registerSchema, loginSchema, forgotPasswordSchema, resetPasswordSchema };
+module.exports = { registerSchema, loginSchema, forgotPasswordSchema, resetPasswordSchema, twoFactorPasswordSchema, twoFactorCodeSchema, twoFactorOffSchema };

@@ -167,6 +167,12 @@ export const en = {
   },
   auth: {
     signInSubtitle: "Sign in to continue",
+    codeSubtitle: "Enter the 6-digit code your authenticator app shows now",
+    recoverySubtitle: "Enter one of the recovery codes you wrote down. Each works once.",
+    recoveryCode: "Recovery code",
+    useRecovery: "No phone with you? Use a recovery code",
+    useAppCode: "Use the code from the phone",
+    wrongLogin: "Wrong email or password.",
     registerSubtitle: "Create Super Admin account (first setup only)",
     forgotSubtitle: "Reset your password with the 6-digit code we email you",
     resetSubtitle: "Enter the code from your email and a new password",

@@ -4,6 +4,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { C } from "../theme/colors";
 import { ConfirmModal } from "./ConfirmModal";
 import { Icons } from "../lib/icons";
+import { isInstalledApp } from "../lib/appMode";
 import type { PublicSettings, SiteClassItem } from "../types";
 
 const NAV_LINKS = [
@@ -205,6 +206,8 @@ export function PublicHeader({ site, classes }: { site: PublicSettings; classes:
               >
                 অভিভাবক লগইন
               </Link>
+              {/* An app has no address bar to type /login into; the public website shows no staff link on purpose. */}
+              {isInstalledApp() && <Link to="/login" className="pill nav-chip staff-login-link">স্টাফ লগইন</Link>}
             </>
           ) : (
             <button
@@ -251,6 +254,7 @@ export function PublicHeader({ site, classes }: { site: PublicSettings; classes:
             >
               অভিভাবক লগইন
             </Link>
+            {isInstalledApp() && <Link to="/login" onClick={() => setMobileOpen(false)} className="pill nav-chip staff-login-link">স্টাফ লগইন</Link>}
 
             <div style={{ display: "grid", gap: 8 }}>
               <Link to="/" onClick={() => setMobileOpen(false)} className="pill nav-chip" style={{ background: location.pathname === "/" ? C.emeraldL : C.card, color: C.text, border: `1px solid ${C.border}`, padding: "12px 14px", textDecoration: "none", fontWeight: 800 }}>হোম</Link>

@@ -509,6 +509,8 @@ app.use("/api/plan", require("./routes/plan"));
 app.use("/api/class-options", require("./routes/classOptions"));
 app.use("/api/class-tree", require("./routes/classTree"));
 app.use("/api/users", require("./routes/users"));
+// Second login code of the signed-in admin (docs/TWO_FACTOR.md).
+app.use("/api/two-factor", require("./routes/twoFactor"));
 // docs/STAFF_ATTENDANCE_PLAN.md, Phase 2/3 — staff registry + staff
 // attendance. Mounted near /api/users since staff.userId optionally links
 // to a users row, but this is a separate router/permission, not a

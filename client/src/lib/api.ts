@@ -354,11 +354,23 @@ let publicSettingsRequest: Promise<PublicSettings> | null = null;
 export const api = {
   health: () => request<{ ok: boolean }>("/health"),
 
-  login: (email: string, password: string) =>
-    request<{ user: AuthUser }>("/auth/login", {
+  /** needCode: the password was right, but this account also needs its second code. */
+  login: (email: string, password: string, code?: string) =>
+    request<{ user: AuthUser; needCode?: false } | { needCode: true }>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, code }),
     }),
+
+  getTwoFactor: () => request<{ enabled: boolean; recoveryLeft: number }>("/two-factor"),
+  setupTwoFactor: (password: string) =>
+    request<{ secret: string; uri: string }>("/two-factor/setup", { method: "POST", body: JSON.stringify({ password }) }),
+  enableTwoFactor: (code: string) =>
+    request<{ recoveryCodes: string[] }>("/two-factor/enable", { method: "POST", body: JSON.stringify({ code }) }),
+  disableTwoFactor: (password: string, code: string) =>
+    request<{ ok: boolean }>("/two-factor/disable", { method: "POST", body: JSON.stringify({ password, code }) }),
+  /** Super Admin: turn it off for someone who lost their phone. */
+  resetTwoFactor: (userId: number, password: string) =>
+    request<{ ok: boolean }>(`/two-factor/reset/${userId}`, { method: "POST", body: JSON.stringify({ password }) }),
 
   register: (name: string, email: string, password: string) =>
     request<{ user: AuthUser }>("/auth/register", {

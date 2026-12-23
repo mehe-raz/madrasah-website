@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { BackupStatusCard } from "../components/BackupStatusCard";
 import { HudSpinner } from "../components/HudSpinner";
 import { SkeletonRows } from "../components/Skeleton";
+import { TwoFactorCard, TwoFactorReset } from "../components/TwoFactorCard";
 import { Button, Input, Select } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 import { useAppSettings, useLanguage } from "../context/AppSettingsContext";
@@ -382,6 +383,7 @@ export function Settings() {
   const [msg, setMsg] = useState("");
   const [editInfo, setEditInfo] = useState(false);
   const [editSystem, setEditSystem] = useState(false);
+  const [editTwoFactor, setEditTwoFactor] = useState(false);
   const [editBackup, setEditBackup] = useState(false);
   // Bumped after a manual backup / download so the "ব্যাকআপ অবস্থা" card reloads.
   const [backupStatusRefresh, setBackupStatusRefresh] = useState(0);
@@ -1728,6 +1730,13 @@ export function Settings() {
 
           {manageUsers && (
             <div className="settings-card">
+              <SectionHeader title="দ্বিতীয় কোড (লগইনের বাড়তি নিরাপত্তা)" open={editTwoFactor} onToggle={() => setEditTwoFactor((v) => !v)} />
+              {editTwoFactor && <TwoFactorCard onChange={() => void refreshUsers()} />}
+            </div>
+          )}
+
+          {manageUsers && (
+            <div className="settings-card">
               <SectionHeader
                 title={`${t.guardianReview.title} (${guardianApprovals.accounts.length + guardianApprovals.childLinks.length + unverifiedGuardianLinks.length})`}
                 open={editGuardianApprovals}
@@ -1850,6 +1859,7 @@ export function Settings() {
                               <div className="user-name">{u.name}{u.isProtected ? <Icons.lock size={12} aria-hidden="true" style={{ verticalAlign: "-1px", marginLeft: 4 }} /> : ""}</div>
                               <div className="user-meta">
                                 {u.role} · {u.email || "—"}
+                                {u.twoFactor && <> · দ্বিতীয় কোড চালু</>}
                                 {u.role === "Teacher" && (
                                   <> · {u.assignedClasses?.length ? u.assignedClasses.join(", ") : t.settings.teacherClassesNone}</>
                                 )}
@@ -1861,6 +1871,7 @@ export function Settings() {
                             {canEditUser() && (
                               <button type="button" onClick={() => setEditDraft({ ...u })} className="btn-xs btn-xs--edit"><Icons.pencil size={13} aria-hidden="true" /></button>
                             )}
+                            {isSuperAdmin && u.twoFactor && u.id !== authUser?.id && <TwoFactorReset userId={u.id} onDone={() => void refreshUsers()} />}
                             {canDeleteUser(u) && (
                               <button type="button" onClick={() => handleDeleteUser(u)} className="btn-xs btn-xs--delete">{t.common.delete}</button>
                             )}

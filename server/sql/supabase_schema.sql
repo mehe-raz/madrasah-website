@@ -284,6 +284,13 @@ create table if not exists users (
 alter table users add column if not exists "failedLoginAttempts" integer not null default 0;
 alter table users add column if not exists "lockedUntil" timestamptz;
 
+-- Second login code for Admin/Super Admin (docs/TWO_FACTOR.md). The secret is
+-- encrypted, the recovery codes are hashes; "totpEnabledAt" null = not in use.
+alter table users add column if not exists "totpSecret" text;
+alter table users add column if not exists "totpEnabledAt" timestamptz;
+alter table users add column if not exists "totpLastStep" integer;
+alter table users add column if not exists "totpRecovery" text;
+
 -- Reports > কল-লিস্ট ফিচার (docs/CALL_LIST_PLAN.md, Phase 1): কোন ছাত্রকে
 -- কোন ক্যালেন্ডার মাসে ("callMonth", 'YYYY-MM') কল দেওয়া হয়েছে তার রেকর্ড।
 -- একটা row থাকা মানেই সেই মাসে কল হয়েছে ("সবুজ") — row না থাকলে "এখনো হয়নি"

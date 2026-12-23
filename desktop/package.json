@@ -1,0 +1,42 @@
+{
+  "name": "madrasah-erp-desktop",
+  "productName": "Madrasah ERP",
+  "version": "1.0.0",
+  "description": "Madrasah ERP for Windows",
+  "author": "Madrasah ERP",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.madrasaherp.desktop",
+    "productName": "Madrasah ERP",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**/*", "package.json"],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableCookieEncryption": true,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "electronLanguages": ["en-US", "bn"],
+    "win": { "icon": "build/icon.png", "target": "nsis" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "shortcutName": "Madrasah ERP",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Madrasah-ERP-Setup-${version}.${ext}"
+    }
+  }
+}

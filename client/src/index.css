@@ -5184,3 +5184,35 @@ img {
   font-size: 14px;
   color: var(--text);
 }
+
+/* Second login code (components/TwoFactorCard.tsx, pages/Login.tsx) */
+.two-factor__form { display: flex; flex-direction: column; gap: 10px; max-width: 380px; }
+.two-factor__qr { width: 220px; max-width: 100%; background: #fff; border-radius: 8px; }
+.two-factor__key { word-break: break-word; font-weight: 700; color: var(--text); }
+.two-factor__codes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+  font-family: monospace;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.login-code { text-align: center; font-size: 22px; font-weight: 800; letter-spacing: 4px; }
+
+.staff-login-link {
+  display: block;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}

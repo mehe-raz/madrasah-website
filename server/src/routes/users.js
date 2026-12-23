@@ -19,7 +19,7 @@ const SALT_ROUNDS = 12;
 const APPROVAL_ROLES = ["Super Admin", "Admin"];
 
 function publicUser(row) {
-  return { id: row.id, name: row.name, email: row.email || "", role: row.role, isProtected: !!row.isProtected };
+  return { id: row.id, name: row.name, email: row.email || "", role: row.role, isProtected: !!row.isProtected, twoFactor: !!row.totpEnabledAt };
 }
 
 function isApprovalRole(role) {
@@ -31,7 +31,7 @@ router.get("/", async (_req, res) => {
   // the (broken) global rbacMiddleware — meaning any logged-in user, including
   // a Teacher, could list every user's name/email/role. Now guarded above by
   // router.use(requirePermission("settings")), which only Admin/Super Admin have.
-  const rows = await db.all('SELECT id, name, email, role, "isProtected" FROM users ORDER BY id');
+  const rows = await db.all('SELECT id, name, email, role, "isProtected", "totpEnabledAt" FROM users ORDER BY id');
   const users = await Promise.all(
     rows.map(async (row) => {
       const u = publicUser(row);
@@ -70,7 +70,7 @@ router.post("/", async (req, res) => {
        VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [name.trim(), role, email.trim().toLowerCase(), hash, isProtected]
     );
-    const row = await db.get('SELECT id, name, email, role, "isProtected" FROM users WHERE id = $1', [result.insertId]);
+    const row = await db.get('SELECT id, name, email, role, "isProtected", "totpEnabledAt" FROM users WHERE id = $1', [result.insertId]);
     await recordAudit({
       action: "user.created",
       actor: req.user,
@@ -174,7 +174,7 @@ router.patch("/:id", async (req, res) => {
     const hash = await bcrypt.hash(password, SALT_ROUNDS);
     await db.run('UPDATE users SET "passwordHash" = $1 WHERE id = $2', [hash, id]);
   }
-  const row = await db.get('SELECT id, name, email, role, "isProtected" FROM users WHERE id = $1', [id]);
+  const row = await db.get('SELECT id, name, email, role, "isProtected", "totpEnabledAt" FROM users WHERE id = $1', [id]);
   await recordAudit({
     action: "user.updated",
     actor: req.user,
