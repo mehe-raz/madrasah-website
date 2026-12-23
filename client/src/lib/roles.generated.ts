@@ -24,6 +24,7 @@ export const ROLE_PERMISSIONS = {
     "staffAttendance",
     "shifts",
     "cameras",
+    "recognition",
     "gate",
     "gatePass"
   ],
@@ -38,6 +39,7 @@ export const ROLE_PERMISSIONS = {
     "hifz",
     "results",
     "assignments",
+    "recognition",
     "gatePass"
   ],
   "Hostel Manager": [

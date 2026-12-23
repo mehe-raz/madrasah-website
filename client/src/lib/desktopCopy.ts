@@ -5,11 +5,13 @@
  */
 import type { OutboxEntry } from "./offlineDb";
 import type { DesktopCamera } from "./localCamera";
+import type { PeopleBridge } from "./peopleRecognition";
 
 interface DesktopBridge {
   saveUnsent: (json: string) => Promise<boolean>;
   readUnsent: () => Promise<string | null>;
   camera?: DesktopCamera;
+  people?: PeopleBridge;
 }
 
 declare global {

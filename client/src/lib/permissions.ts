@@ -23,6 +23,8 @@ export type Permission =
   // docs/CCTV_INTEGRATION_PLAN.md, Phase 2 — camera bridge + camera CRUD
   // (routes/cameras.js). Admin/Super Admin only.
   | "cameras"
+  // docs/PEOPLE_RECOGNITION.md — Admin/Super Admin + Teacher (only checks answers).
+  | "recognition"
   // docs/GATE_ACCESS_PLAN.md, ভাগ ১ — gate rule book (routes/gate.js).
   // Admin/Super Admin only.
   | "gate"

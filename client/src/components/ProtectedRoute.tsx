@@ -17,6 +17,7 @@ const PATH_PERMISSION: Record<string, Permission> = {
   "/website": "website",
   "/settings": "settings",
   "/gate": "gate",
+  "/people-recognition": "recognition",
   // ধাপ ৪-খ — রিসাইকেল বিন: Admin + Super Admin (সার্ভারও আলাদাভাবে আটকায়)
   "/recycle-bin": "settings",
   // ধাপ ৩-৩ — প্ল্যাটফর্মকে বার্তা: Admin + Super Admin

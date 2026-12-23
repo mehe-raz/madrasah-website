@@ -24,6 +24,7 @@ const Attendance = lazy(() => import("./modules/Attendance").then((m) => ({ defa
 const AdmissionsReview = lazy(() => import("./modules/AdmissionsReview").then((m) => ({ default: m.AdmissionsReview })));
 const AttendanceDevices = lazy(() => import("./modules/AttendanceDevices").then((m) => ({ default: m.AttendanceDevices })));
 const GateRules = lazy(() => import("./modules/GateRules").then((m) => ({ default: m.GateRules })));
+const PeopleRecognition = lazy(() => import("./modules/PeopleRecognition").then((m) => ({ default: m.PeopleRecognition })));
 const Cameras = lazy(() => import("./modules/Cameras").then((m) => ({ default: m.Cameras })));
 // docs/STAFF_ATTENDANCE_PLAN.md, Phase 5/6
 const Staff = lazy(() => import("./modules/Staff").then((m) => ({ default: m.Staff })));
@@ -205,6 +206,7 @@ export default function App() {
                     the attendance feature itself, not a separate paid tier. */}
                 <Route path="attendance-devices" element={<AttendanceDevices />} />
                 <Route path="cameras" element={<Cameras />} />
+                <Route path="people-recognition" element={<PeopleRecognition />} />
                 {/* docs/GATE_ACCESS_PLAN.md, ভাগ ১ — "gate" permission (Admin/Super Admin) */}
                 <Route path="gate" element={<GateRules />} />
                 {/* docs/ATTENDANCE_DEVICE_SELFSERVICE_PLAN.md, Phase 4A —

@@ -1,0 +1,134 @@
+/**
+ * Recognising people with the cameras (docs/PEOPLE_RECOGNITION.md). All of it
+ * happens inside the Windows program (desktop/src/people/); this page only shows
+ * it. Faces and photos stay on that computer and are never sent to the server.
+ */
+export type PersonKind = "student" | "staff" | "other";
+export type MatchLevel = "sure" | "maybe";
+export type WatchState = "CONNECTING" | "ON" | "NOT_FOUND" | "NO_CODE" | "WRONG_CODE" | "CANNOT_DECODE";
+
+export interface WatchedCamera {
+  id: number;
+  name: string;
+  deviceId: string;
+  channel: string;
+}
+
+export interface RecognitionStatus {
+  failed: boolean;
+  people: number;
+  waiting: number;
+  /** People without a name yet. */
+  groups: number;
+  collecting: { by: string; at: string } | null;
+  /** Known people the program should have recognised and did not. */
+  missed: number;
+  cameras: { id: number; name: string; state: WatchState; quality?: "hd" | "sd"; took: number | null }[];
+  /** [right, wrong] */
+  score: Record<MatchLevel, [number, number]>;
+}
+
+export interface RecognitionPicture {
+  width: number;
+  height: number;
+  picture: string;
+  people: {
+    box: { x: number; y: number; w: number; h: number };
+    faceWidth: number;
+    who: { name: string; level: MatchLevel; by: "face" | "body"; face: number | null } | null;
+  }[];
+}
+
+export interface EnrolledPerson {
+  id: string;
+  kind: PersonKind;
+  refId: number | null;
+  name: string;
+  group: string;
+  heightCm: number | null;
+  permission: { by: string; at: string };
+  photos: { id: string; face: boolean }[];
+  confirmed: number;
+}
+
+export interface WaitingAnswer {
+  id: string;
+  at: number;
+  personId: string;
+  name: string;
+  camera: { id: number; name: string };
+  level: MatchLevel;
+  by: "face" | "body";
+  face: number | null;
+  clothes: number | null;
+  heightOff: number | null;
+  crop: string;
+}
+
+/** "Person 7": seen by the cameras, not named yet. */
+export interface UnnamedPerson {
+  id: string;
+  number: number;
+  camera: { id: number; name: string };
+  firstAt: number;
+  lastAt: number;
+  faces: string[];
+  same: { id: string; number: number; fit: number }[];
+  known: { id: string; name: string; fit: number } | null;
+}
+
+export interface NewPerson {
+  id?: string;
+  kind: PersonKind;
+  refId: number | null;
+  name: string;
+  group: string;
+  heightCm: number | null;
+  permission: boolean;
+}
+
+export interface AddedPhoto {
+  id?: string;
+  face?: boolean;
+  warning?: { code: "LIKE_ANOTHER" | "UNLIKE_THE_OTHERS"; name?: string } | null;
+  error?: string;
+}
+
+type Answer = { ok: unknown } | { error: string } | null;
+export type PeopleBridge = (what: string, ...args: unknown[]) => Promise<Answer>;
+
+/** False in a browser, on a phone and in the Windows program before 1.2. */
+export const canRecognise = () => !!window.madrasahDesktop?.people;
+
+/** The error's message is a code: `peopleRecognition.errors` has words for it. */
+async function ask<T>(what: string, ...args: unknown[]): Promise<T> {
+  const answer = await window.madrasahDesktop?.people?.(what, ...args);
+  if (!answer) throw new Error("FAILED");
+  if ("error" in answer) throw new Error(answer.error);
+  return answer.ok as T;
+}
+
+export const recognition = {
+  status: () => ask<RecognitionStatus>("status"),
+  look: (cameraId: number) => ask<RecognitionPicture | null>("look", cameraId),
+  names: () => ask<{ id: string; name: string; group: string }[]>("names"),
+  waiting: () => ask<WaitingAnswer[]>("waiting"),
+  /** Who it really was; null: none of the enrolled people. */
+  answer: (id: string, personId: string | null) => ask<unknown>("answer", id, personId),
+  watch: (cameras: WatchedCamera[]) => ask<null>("watch", cameras),
+  /** True: the guardians agreed; ends by itself at midnight. */
+  collect: (on: boolean) => ask<null>("collect", on),
+  groups: () => ask<UnnamedPerson[]>("groups"),
+  groupPhotos: (id: string) => ask<{ id: string; photo: string }[]>("groupPhotos", id),
+  joinGroups: (id: string, otherId: string) => ask<null>("joinGroups", id, otherId),
+  removeGroup: (id: string) => ask<null>("removeGroup", id),
+  /** Somebody enrolled already (their id) or somebody new; `right` are the good pictures. */
+  nameGroup: (id: string, who: string | NewPerson, right: string[]) => ask<null>("nameGroup", id, who, right),
+  list: () => ask<EnrolledPerson[]>("list"),
+  save: (person: NewPerson) => ask<string>("save", person),
+  remove: (id: string) => ask<null>("remove", id),
+  /** A file's content, or a camera's id for what it shows now. */
+  addPhoto: (id: string, from: Uint8Array | number) => ask<AddedPhoto>("addPhoto", id, from),
+  photo: (id: string, photoId: string) => ask<string | null>("photo", id, photoId),
+  removePhoto: (id: string, photoId: string) => ask<null>("removePhoto", id, photoId),
+};

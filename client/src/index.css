@@ -395,6 +395,31 @@ img {
   margin: 6px 0 12px;
 }
 
+/* Recognising people (docs/PEOPLE_RECOGNITION.md) */
+.people-page { display: grid; gap: 16px; }
+.people-live { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); margin-bottom: 0; }
+.people-error { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; font-size: 13px; color: #be123c; background: #ffe4e6; }
+.people-cameras { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; }
+.people-cameras label, .people-permission { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--color-text); }
+.people-permission { margin: 12px 0; }
+.people-score { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--color-text); }
+.people-answers, .people-list { display: grid; gap: 10px; margin-top: 12px; }
+.people-answer, .people-person { padding: 10px; border: 1px solid var(--color-border); border-radius: 10px; }
+.people-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.people-answer__face { width: 84px; height: 84px; object-fit: contain; border-radius: 8px; background: #0a0a0a; }
+.people-answer__text { display: grid; gap: 2px; flex: 1; min-width: 180px; font-size: 12px; color: var(--color-muted); }
+.people-answer__text strong, .people-person__head strong { font-size: 14px; color: var(--color-text); }
+.people-answer__actions, .people-person__head, .people-person__add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.people-person__head { font-size: 12px; color: var(--color-muted); }
+.people-person__head span:last-of-type { flex: 1; }
+.people-photos { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.people-pick { width: 104px; padding: 3px; border: 2px solid #047857; border-radius: 10px; background: none; font-size: 11px; color: var(--color-text); cursor: pointer; }
+.people-pick img { width: 100%; height: 94px; object-fit: cover; border-radius: 6px; display: block; }
+.people-pick--off { border-color: #be123c; opacity: 0.5; }
+.people-photo { position: relative; width: 104px; font-size: 11px; color: var(--color-muted); }
+.people-photo img { width: 104px; height: 104px; object-fit: cover; border-radius: 8px; display: block; }
+.people-photo button { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 50%; color: #fff; background: #be123c; cursor: pointer; }
+
 /* Dashboard camera status widget */
 .camera-status-row {
   display: flex;

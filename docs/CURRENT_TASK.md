@@ -24,6 +24,12 @@ under a *different* phase. If it doesn't match a phase verbatim, name it
 something else ("Phase 8C follow-up", "ad-hoc", etc.) instead of borrowing
 the next sequential number.
 
+## ক্যামেরায় মানুষ চেনা, পরীক্ষামূলক (2026-12-24)
+
+- [x] কোড, নকল ক্যামেরায় পরীক্ষা (`docs/PEOPLE_RECOGNITION.md`)।
+- [ ] আসল ক্যামেরায়, রাজি বড় মানুষদের দিয়ে মাপা; সীমা ঠিক করা।
+- [ ] ফল ভালো হলে তবেই ছাত্র ও হাজিরার সঙ্গে জোড়া (আলাদা সিদ্ধান্ত)।
+
 ## ক্যামেরা: Imou সরাসরি + মাদ্রাসার কম্পিউটার (2026-12-24)
 
 - [x] দুই পথের কোড, নকল Imou ও নকল ক্যামেরায় পরীক্ষা (`docs/CAMERA_GUIDE.md`)।

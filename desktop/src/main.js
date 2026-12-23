@@ -3,12 +3,18 @@
  * offline system (service worker + IndexedDB) does the offline work, so every
  * website update reaches this app by itself. See docs/WINDOWS_APP.md.
  */
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, safeStorage, session, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { siteFrom, isSite, mayNavigate, popupAction, mayUse } = require("./rules");
 const { saveCopy, readCopy } = require("./unsentCopy");
 const { createLocalCameras, createStore } = require("./localCameras");
+const { startEngine, SCHEME_RULES } = require("./people/engine");
+const { createPeopleStore } = require("./people/store");
+const { createRecognition } = require("./people");
+const { createDesk } = require("./people/desk");
+
+protocol.registerSchemesAsPrivileged([SCHEME_RULES]);
 
 const site = siteFrom(process.argv);
 // Staff open this program; someone still logged in goes straight on to their work.
@@ -39,6 +45,7 @@ function start() {
   ipcMain.handle("unsent:read", (event) => (fromSite(event) ? readCopy(file, safeStorage) : null));
 
   allowLocalCameras(fromSite);
+  allowRecognition(fromSite);
 
   Menu.setApplicationMenu(buildMenu());
   createWindow();
@@ -67,6 +74,30 @@ function allowLocalCameras(fromSite) {
       if (!page.isDestroyed()) page.send("camera:data", id, message);
     });
   });
+}
+
+/** Recognising people (a trial, docs/PEOPLE_RECOGNITION.md). */
+function allowRecognition(fromSite) {
+  const people = createPeopleStore(path.join(app.getPath("userData"), "people"), safeStorage);
+  const cameraStore = createStore(path.join(app.getPath("userData"), "camera-codes.bin"), safeStorage);
+  const recognition = createRecognition({ people, cameraStore, startEngine });
+  // The website itself says who is logged in, not the page.
+  const askSite = () => session.defaultSession.fetch(site + "/api/auth/me", { credentials: "include" });
+  const desk = createDesk({ people, recognition, askSite });
+  ipcMain.handle("people", (event, what, ...args) => (fromSite(event) ? desk(what, args) : null));
+  // The login is the only cookie of the site that pages cannot read.
+  session.defaultSession.cookies.on("changed", (_event, cookie) => cookie.httpOnly && desk.newLogin());
+  app.on("before-quit", () => recognition.stop());
+  const forgetOld = () => {
+    try {
+      people.forgetOld();
+    } catch (err) {
+      console.error("[people]", err.message);
+    }
+  };
+  forgetOld();
+  setInterval(forgetOld, 60 * 60_000);
+  recognition.resume().catch((err) => console.error("[people]", err.message));
 }
 
 function createWindow() {

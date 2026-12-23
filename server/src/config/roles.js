@@ -34,13 +34,15 @@ const ROLE_PERMISSIONS = {
   // only (same tier as "shifts"/"staff" — not a day-to-day role like Teacher
   // or Accountant). Super Admin gets it via "*" already; only Admin needs an
   // explicit entry here.
+  // docs/PEOPLE_RECOGNITION.md — "recognition" only opens the page that checks
+  // the cameras' answers (desktop/src/people/desk.js has the same roles); no API.
   // docs/GATE_ACCESS_PLAN.md, ভাগ ১ — "gate" gates routes/gate.js (gate
   // schedule/holiday/per-person rules). Admin/Super Admin only; Super Admin
   // already has it via "*". ভাগ ৩ — "gatePass" gates routes/gatePasses.js
   // (leave passes): Admin + Teacher (own classes only, via teacherScope).
-  Admin: ["dashboard", "students", "attendance", "income", "expenses", "hifz", "reports", "settings", "website", "websiteGallery", "websiteNotices", "results", "assignments", "staff", "staffAttendance", "shifts", "cameras", "gate", "gatePass"],
+  Admin: ["dashboard", "students", "attendance", "income", "expenses", "hifz", "reports", "settings", "website", "websiteGallery", "websiteNotices", "results", "assignments", "staff", "staffAttendance", "shifts", "cameras", "recognition", "gate", "gatePass"],
   Accountant: ["dashboard", "income", "expenses", "reports"],
-  Teacher: ["attendance", "hifz", "results", "assignments", "gatePass"],
+  Teacher: ["attendance", "hifz", "results", "assignments", "recognition", "gatePass"],
   "Hostel Manager": ["dashboard", "students", "attendance"],
 };
 

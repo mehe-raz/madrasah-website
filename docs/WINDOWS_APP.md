@@ -5,7 +5,7 @@
 
 ## বানানো ও পরীক্ষা
 
-- `cd desktop && npm install && npm test && npm run dist` → `desktop/dist/Madrasah-ERP-Setup-<version>.exe` (~১০৮ MB, git-এ যায় না)।
+- `cd desktop && npm install && npm test && npm run dist` → `desktop/dist/Madrasah-ERP-Setup-<version>.exe` (~২৫০ MB, git-এ যায় না)।
 - সংস্করণ `desktop/package.json`-এ। নতুন Setup চালালে পুরোনোটার ওপর বসে, ডাটা থাকে।
 - পরীক্ষায় নকল সার্ভার: `"Madrasah ERP.exe" --site=http://localhost:4555 --user-data-dir=<খালি ফোল্ডার>` (শুধু localhost মানে)।
 - `npm run check`-এ `desktop/` ঢোকে না।

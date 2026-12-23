@@ -16,4 +16,6 @@ contextBridge.exposeInMainWorld("madrasahDesktop", {
       return () => ipcRenderer.removeListener("camera:data", forward);
     },
   },
+  // client/src/lib/peopleRecognition.ts
+  people: (what, ...args) => ipcRenderer.invoke("people", what, ...args),
 });
