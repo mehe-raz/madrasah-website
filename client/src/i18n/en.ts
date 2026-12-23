@@ -1600,8 +1600,8 @@ export const en = {
   // docs/CCTV_INTEGRATION_PLAN.md, Phase 6 — camera bridge + camera management UI
   cameras: {
     title: "Camera Management",
-    subtitle: "Manage CCTV bridges and cameras",
-    bridgeSectionTitle: "Bridges",
+    subtitle: "Add cameras and watch them on the website, the software or the phone",
+    bridgeSectionTitle: "Institution's computer (bridge)",
     cameraSectionTitle: "Cameras",
 
     // Bridge form
@@ -1644,7 +1644,36 @@ export const en = {
     streamPathLabel: "Stream Path",
     streamPathPlaceholder: "e.g. cam1",
     createCamera: "Add Camera",
-    noBridgesForCamera: "An active bridge is required before adding cameras.",
+    noBridgesForCamera: "First add the institution's computer (bridge) below, then the camera.",
+
+    // Where the picture comes from (docs/CAMERA_GUIDE.md)
+    sourceLabel: "How the camera connects",
+    sourceImou: "Imou directly",
+    sourceBridge: "Institution's computer",
+    sourceImouHint: "Imou cameras only. No computer has to stay on.",
+    sourceBridgeHint: "Any brand of camera. One computer at the institution has to stay on.",
+    imouConnectIntro: "First connect your Imou account, once:",
+    imouSteps: [
+      "On a computer, open open.imoulife.com and sign in with the same account as the Imou app.",
+      "Create your own App there to get an App ID and App Secret.",
+      "Copy both and paste them below. Do not send them to anyone.",
+    ],
+    imouConnect: "Connect",
+    imouConnecting: "Checking...",
+    imouBothRequired: "Enter both the App ID and the App Secret.",
+    imouDeviceLabel: "Your Imou camera",
+    imouLoadingDevices: "Looking for cameras...",
+    imouNoDevices: "No cameras in this account",
+    imouDeviceRequired: "Choose a camera from the list.",
+    imouReload: "Reload list",
+    imouDisconnect: "Remove Imou account",
+    imouDisconnectConfirm: "Imou cameras can no longer be watched after this. Remove the account?",
+    online: "on",
+    offline: "off",
+    watch: "Watch",
+    watchAgain: "Watch again",
+    stopWatching: "Stop",
+    autoStopped: "Stopped by itself to save data",
 
     // Camera list
     cameraListTitle: "Camera List",

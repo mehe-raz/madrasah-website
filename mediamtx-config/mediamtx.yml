@@ -12,6 +12,17 @@
 # ============================================================================
 
 hlsAddress: :8888
+# Plain pieces of video: works through the website's proxy on every browser.
+hlsVariant: mpegts
+
+# Without this anyone who learns the tunnel address could watch. Use the
+# Device ID and Secret Key that the website's ক্যামেরা page showed for this
+# computer. Do not commit the file after filling these in.
+authInternalUsers:
+  - user: DEVICE_ID
+    pass: SECRET_KEY
+    permissions:
+      - action: read
 
 # One entry per camera. "source" pulls from Frigate's own RTSP restream
 # (go2rtc, port 8554 in docker-compose.yml) rather than the camera

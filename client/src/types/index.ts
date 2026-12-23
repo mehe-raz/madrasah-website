@@ -1094,15 +1094,34 @@ export interface CameraEvent {
   createdAt: string;
 }
 
-// Camera — a single RTSP source attached to a bridge.
+// Camera — "bridge": an RTSP source on the institution's own computer;
+// "imou": straight from the Imou cloud (docs/CAMERA_GUIDE.md).
+export type CameraSource = "bridge" | "imou";
+
 export interface Camera {
   id: number;
   name: string;
   location: string;
-  bridgeDeviceId: string;
+  source: CameraSource;
+  bridgeDeviceId: string | null;
   streamPath: string;
+  imouDeviceId: string;
+  imouChannelId: string;
   active: boolean;
   createdAt: string;
+}
+
+export interface ImouAccount {
+  connected: boolean;
+  appId: string;
+}
+
+export interface ImouDevice {
+  deviceId: string;
+  channelId: string;
+  name: string;
+  model: string;
+  online: boolean;
 }
 
 // docs/GATE_ACCESS_PLAN.md, ভাগ ১ — gate rule book (routes/gate.js).

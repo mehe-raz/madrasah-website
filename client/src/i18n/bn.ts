@@ -1621,8 +1621,8 @@ export const bn = {
   // docs/CCTV_INTEGRATION_PLAN.md, Phase 6 — camera bridge + camera management UI
   cameras: {
     title: "ক্যামেরা ম্যানেজমেন্ট",
-    subtitle: "CCTV ব্রিজ ও ক্যামেরা পরিচালনা করুন",
-    bridgeSectionTitle: "ব্রিজ (Bridge)",
+    subtitle: "ক্যামেরা যোগ করুন, আর ওয়েবসাইট, সফটওয়্যার বা মোবাইল থেকে দেখুন",
+    bridgeSectionTitle: "মাদ্রাসার কম্পিউটার (ব্রিজ)",
     cameraSectionTitle: "ক্যামেরা",
 
     // Bridge form
@@ -1665,7 +1665,36 @@ export const bn = {
     streamPathLabel: "Stream Path",
     streamPathPlaceholder: "যেমন: cam1",
     createCamera: "ক্যামেরা যোগ করুন",
-    noBridgesForCamera: "ক্যামেরা যোগ করতে আগে একটি সক্রিয় ব্রিজ থাকতে হবে।",
+    noBridgesForCamera: "আগে নিচ থেকে মাদ্রাসার কম্পিউটার (ব্রিজ) যোগ করুন, তারপর ক্যামেরা।",
+
+    // Where the picture comes from (docs/CAMERA_GUIDE.md)
+    sourceLabel: "ক্যামেরা কীভাবে যুক্ত হবে",
+    sourceImou: "Imou সরাসরি",
+    sourceBridge: "মাদ্রাসার কম্পিউটার",
+    sourceImouHint: "শুধু Imou ক্যামেরার জন্য। কোনো কম্পিউটার চালু রাখতে হয় না।",
+    sourceBridgeHint: "যেকোনো কোম্পানির ক্যামেরার জন্য। মাদ্রাসায় একটি কম্পিউটার সব সময় চালু রাখতে হয়।",
+    imouConnectIntro: "প্রথমে একবার আপনার Imou অ্যাকাউন্ট যুক্ত করুন:",
+    imouSteps: [
+      "কম্পিউটারে open.imoulife.com খুলে Imou অ্যাপের একই অ্যাকাউন্ট দিয়ে ঢুকুন।",
+      "সেখানে নিজের App তৈরি করলে App ID ও App Secret পাবেন।",
+      "দুটো কপি করে নিচে বসান। এগুলো কাউকে পাঠাবেন না।",
+    ],
+    imouConnect: "যুক্ত করুন",
+    imouConnecting: "যাচাই হচ্ছে...",
+    imouBothRequired: "App ID ও App Secret দুটোই দিন।",
+    imouDeviceLabel: "আপনার Imou ক্যামেরা",
+    imouLoadingDevices: "ক্যামেরা খোঁজা হচ্ছে...",
+    imouNoDevices: "এই অ্যাকাউন্টে কোনো ক্যামেরা নেই",
+    imouDeviceRequired: "তালিকা থেকে ক্যামেরা বেছে নিন।",
+    imouReload: "তালিকা আবার আনুন",
+    imouDisconnect: "Imou অ্যাকাউন্ট সরান",
+    imouDisconnectConfirm: "Imou অ্যাকাউন্ট সরালে Imou ক্যামেরাগুলো আর দেখা যাবে না। সরাবেন?",
+    online: "চালু",
+    offline: "বন্ধ",
+    watch: "দেখুন",
+    watchAgain: "আবার দেখুন",
+    stopWatching: "বন্ধ করুন",
+    autoStopped: "ইন্টারনেট বাঁচাতে নিজে থেকে বন্ধ হয়েছে",
 
     // Camera list
     cameraListTitle: "ক্যামেরা তালিকা",
@@ -1673,9 +1702,9 @@ export const bn = {
 
     // Phase 7 — লাইভ-ভিউ গ্রিড
     liveViewTitle: "লাইভ ভিউ",
-    streamLoading: "স্ট্রিম লোড হচ্ছে...",
-    streamError: "স্ট্রিম পাওয়া যাচ্ছে না",
-    streamUrlFailed: "স্ট্রিম URL লোড করা সম্ভব হয়নি",
+    streamLoading: "ভিডিও আসছে...",
+    streamError: "ভিডিও পাওয়া যাচ্ছে না",
+    streamUrlFailed: "ভিডিও চালু করা যায়নি",
     hlsUnsupported: "এই ব্রাউজারে HLS সাপোর্ট নেই",
     cameraInactive: "নিষ্ক্রিয়",
     dashboardWidgetTitle: "ক্যামেরা স্ট্যাটাস",

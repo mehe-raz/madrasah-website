@@ -73,9 +73,25 @@ const cameraBridgeUpdateSchema = z.object({
 // "entrance") — MediaMTX uses this to build the HLS URL:
 // http://<bridge-tunnel>/<streamPath>/index.m3u8
 
-const cameraCreateSchema = z.object({
+//
+// source "imou" (docs/CAMERA_GUIDE.md) comes straight from the Imou cloud and
+// has imouDeviceId + imouChannelId instead.
+
+const cameraBase = {
   name: z.string().trim().min(1, "নাম আবশ্যক").max(100),
   location: z.string().trim().max(200).optional().default(""),
+};
+
+const imouCameraCreateSchema = z.object({
+  ...cameraBase,
+  source: z.literal("imou"),
+  imouDeviceId: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,64}$/, "তালিকা থেকে ক্যামেরা বেছে নিন"),
+  imouChannelId: z.string().trim().regex(/^[0-9]{1,4}$/).optional().default("0"),
+});
+
+const bridgeCameraCreateSchema = z.object({
+  ...cameraBase,
+  source: z.literal("bridge"),
   bridgeDeviceId: z
     .string()
     .trim()
@@ -92,6 +108,18 @@ const cameraCreateSchema = z.object({
       /^[a-zA-Z0-9_/-]+$/,
       "স্ট্রিম পাথে শুধু a-z, A-Z, 0-9, _, / এবং - ব্যবহার করা যাবে"
     ),
+});
+
+// A body without "source" is an older app version: the bridge form.
+const cameraCreateSchema = z.preprocess(
+  (body) => (body && typeof body === "object" ? { source: "bridge", ...body } : body),
+  z.discriminatedUnion("source", [imouCameraCreateSchema, bridgeCameraCreateSchema])
+);
+
+// Whether they are right is for Imou to say (lib/imouCloud.js findRegion).
+const imouAccountSchema = z.object({
+  appId: z.string().trim().min(1).max(200),
+  appSecret: z.string().trim().min(1).max(200),
 });
 
 const cameraUpdateSchema = z.object({
@@ -142,6 +170,7 @@ module.exports = {
   cameraBridgeUpdateSchema,
   cameraCreateSchema,
   cameraUpdateSchema,
+  imouAccountSchema,
   cameraEventSchema,
   CAMERA_EVENT_TYPES,
 };

@@ -21,7 +21,10 @@ mqtt:
 go2rtc:
   streams:
     gate:
-      - rtsp://username:password@camera-ip:554/stream1
+      # Imou/Dahua address (subtype=0 = big picture, 1 = small). Other brands
+      # have their own; see the camera's manual. The password comes from
+      # CAMERA_PASSWORD in the .env file beside docker-compose.yml.
+      - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@CAMERA_IP:554/cam/realmonitor?channel=1&subtype=1
 
 cameras:
   # Camera name here ("gate") must exactly match: (1) the go2rtc stream

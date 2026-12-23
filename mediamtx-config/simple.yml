@@ -1,0 +1,28 @@
+# mediamtx-config/simple.yml — viewing only, without Docker or Frigate.
+# Rename to mediamtx.yml, put it beside mediamtx.exe on the institution's
+# computer and fill in the CAPITAL words. Steps: docs/CAMERA_GUIDE.md, ভাগ ২.
+# Keep the filled-in file on that computer only: it holds two passwords.
+
+rtsp: no
+rtmp: no
+webrtc: no
+srt: no
+
+hlsAddress: :8888
+hlsVariant: mpegts
+
+# The Device ID and Secret Key shown by the website's ক্যামেরা page. Without
+# them nobody can watch, even with the tunnel address.
+authInternalUsers:
+  - user: DEVICE_ID
+    pass: SECRET_KEY
+    permissions:
+      - action: read
+
+paths:
+  # "gate" is the Stream Path to enter on the website. One block per camera.
+  # The address below is for Imou/Dahua; subtype=1 is the small picture.
+  gate:
+    source: rtsp://admin:CAMERA_PASSWORD@CAMERA_IP:554/cam/realmonitor?channel=1&subtype=1
+    # Connect to the camera only while somebody is watching.
+    sourceOnDemand: yes

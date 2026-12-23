@@ -1030,6 +1030,23 @@ create table if not exists cameras (
 create index if not exists cameras_bridge_device_id_idx
 on cameras ("bridgeDeviceId");
 
+-- docs/CAMERA_GUIDE.md — where a camera's picture comes from:
+-- 'bridge' (the institution's own computer, columns above) or 'imou'
+-- (straight from the Imou cloud, no computer needed).
+alter table cameras add column if not exists source text not null default 'bridge';
+alter table cameras add column if not exists "imouDeviceId" text not null default '';
+alter table cameras add column if not exists "imouChannelId" text not null default '';
+
+-- The institution's Imou developer account: one row at most. "secretEnc" is
+-- encrypted (lib/secretBox.js). Not part of backups: it is entered again.
+create table if not exists imou_account (
+  id integer primary key default 1 check (id = 1),
+  "appId" text not null,
+  "secretEnc" text not null,
+  region text not null,
+  "updatedAt" text not null
+);
+
 -- Raw detection events (motion/human/vehicle), one row per Frigate
 -- event forwarded by the camera-bridge (Phase 3's
 -- POST /api/camera-bridge/event). Never updated or deleted — this is the

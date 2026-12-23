@@ -164,7 +164,8 @@ const BACKUP_TABLES = [
   //   backup_restore_events (history of restores themselves; the restore writes
   //     its own row after the transaction), sync_requests (offline idempotency
   //     cache), device_commands (machine command queue — rebuilt from current
-  //     gate state, never replayed), camera_events (high-volume event log).
+  //     gate state, never replayed), camera_events (high-volume event log),
+  //     imou_account (a secret; the Admin connects it again).
   // Restoring a parent table already TRUNCATEs these via CASCADE, which is the
   // behaviour we want for them.
   "attendance_devices",

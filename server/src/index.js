@@ -97,6 +97,8 @@ app.use(
         // 'unsafe-inline'; Google Fonts' stylesheet link needs its own host.
         styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
         fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+        // hls.js plays the camera through a blob: address it makes itself.
+        mediaSrc: ["'self'", "blob:"],
         imgSrc: ["'self'", "data:", "https://res.cloudinary.com", "https://*.googleusercontent.com"],
         connectSrc: cspConnectSrc,
         objectSrc: ["'none'"],

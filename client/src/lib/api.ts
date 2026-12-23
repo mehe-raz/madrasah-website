@@ -81,6 +81,8 @@ import type {
   CameraBridgeRegenResponse,
   Camera,
   CameraEvent,
+  ImouAccount,
+  ImouDevice,
 } from "../types";
 import { cacheGetResponse, getCachedGetResponse } from "./offlineCache";
 import { enqueueOutboxEntry, findPendingEntries, getOutboxEntriesFor, removeOutboxEntry, removeSupersededEntries } from "./offlineDb";
@@ -1621,13 +1623,25 @@ export const api = {
     // ── Cameras ──────────────────────────────────────────────────────────────
     list: (bridgeDeviceId?: string) =>
       request<Camera[]>(`/cameras${bridgeDeviceId ? `?bridgeDeviceId=${encodeURIComponent(bridgeDeviceId)}` : ""}`),
-    create: (body: { name: string; location?: string; bridgeDeviceId: string; streamPath: string }) =>
+    create: (
+      body: { name: string; location?: string } & (
+        | { source: "bridge"; bridgeDeviceId: string; streamPath: string }
+        | { source: "imou"; imouDeviceId: string; imouChannelId: string }
+      )
+    ) =>
       request<Camera>("/cameras", { method: "POST", body: JSON.stringify(body) }),
     update: (id: number, body: Partial<{ name: string; location: string; bridgeDeviceId: string; streamPath: string; active: boolean }>) =>
       request<Camera>(`/cameras/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
-    // Phase 4 — get a short-lived signed URL for the HLS stream proxy.
-    getStreamUrl: (id: number) => request<{ streamUrl: string; expiresIn: string }>(`/cameras/${id}/stream-url`),
+    // ── Imou account (docs/CAMERA_GUIDE.md) ──────────────────────────────────
+    imouAccount: () => request<ImouAccount>("/cameras/imou"),
+    connectImou: (body: { appId: string; appSecret: string }) =>
+      request<ImouAccount>("/cameras/imou", { method: "PUT", body: JSON.stringify(body) }),
+    disconnectImou: () => request<ImouAccount>("/cameras/imou", { method: "DELETE" }),
+    imouDevices: () => request<ImouDevice[]>("/cameras/imou/devices"),
+
+    // A short-lived signed link to the video, and after how many seconds to stop.
+    getStreamUrl: (id: number) => request<{ streamUrl: string; stopAfter: number }>(`/cameras/${id}/stream-url`),
 
     // Phase 8 — event timeline + acknowledge.
     listEvents: (params?: { cameraId?: number; unacknowledgedOnly?: boolean; limit?: number }) => {

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { CameraFeed } from "../components/CameraFeed";
 import { SkeletonCardList } from "../components/Skeleton";
 import { Badge } from "../components/Badge";
-import { Button, Card, Field, Input } from "../components/ui";
+import { Button, Card, Field, Input, Select } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
 import { api } from "../lib/api";
 import { C } from "../theme/colors";
@@ -16,6 +16,9 @@ import type {
   CameraBridgeCreateResponse,
   CameraBridgeRegenResponse,
   CameraEvent,
+  CameraSource,
+  ImouAccount,
+  ImouDevice,
 } from "../types";
 
 // ── Secret modal ──────────────────────────────────────────────────────────────
@@ -311,6 +314,65 @@ function BridgesSection({
   );
 }
 
+// ── Imou section ──────────────────────────────────────────────────────────────
+// Connect the institution's Imou account, then pick a camera from it.
+
+function ImouConnect({ onConnected }: { onConnected: (account: ImouAccount) => void }) {
+  const c = useLanguage().t.cameras;
+  const [appId, setAppId] = useState("");
+  const [appSecret, setAppSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const connect = async () => {
+    if (!appId.trim() || !appSecret.trim()) {
+      setError(c.imouBothRequired);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      onConnected(await api.cameras.connectImou({ appId: appId.trim(), appSecret: appSecret.trim() }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : c.createFailed);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="device-guide__note">
+        {c.imouConnectIntro}
+        <ol>
+          {c.imouSteps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      </div>
+      {error && <div className="alert alert--rose">{error}</div>}
+      <div className="form-grid">
+        <Field label="App ID">
+          <Input value={appId} onChange={(e) => setAppId(e.target.value)} autoComplete="off" />
+        </Field>
+        <Field label="App Secret">
+          <Input
+            type="password"
+            value={appSecret}
+            onChange={(e) => setAppSecret(e.target.value)}
+            autoComplete="new-password"
+          />
+        </Field>
+      </div>
+      <Button variant="sky" solid onClick={connect} disabled={busy}>
+        {busy ? c.imouConnecting : c.imouConnect}
+      </Button>
+    </>
+  );
+}
+
+const deviceKey = (d: ImouDevice) => `${d.deviceId}/${d.channelId}`;
+
 // ── Camera section ────────────────────────────────────────────────────────────
 
 function CamerasSection({
@@ -319,6 +381,8 @@ function CamerasSection({
   bridges,
   loadingCameras,
   errorCameras,
+  source,
+  onSource,
   onReload,
 }: {
   t: ReturnType<typeof useLanguage>["t"];
@@ -326,6 +390,8 @@ function CamerasSection({
   bridges: CameraBridge[];
   loadingCameras: boolean;
   errorCameras: string;
+  source: CameraSource;
+  onSource: (source: CameraSource) => void;
   onReload: () => void;
 }) {
   const c = t.cameras;
@@ -345,16 +411,58 @@ function CamerasSection({
   const [createError, setCreateError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  const [imou, setImou] = useState<ImouAccount | null>(null);
+  const [devices, setDevices] = useState<ImouDevice[] | null>(null);
+  const [deviceId, setDeviceId] = useState("");
+  const [imouError, setImouError] = useState("");
+  const device = devices?.find((d) => deviceKey(d) === deviceId) ?? devices?.[0];
+
+  const loadDevices = () => {
+    setDevices(null);
+    setImouError("");
+    api.cameras
+      .imouDevices()
+      .then(setDevices)
+      .catch((err) => setImouError(err instanceof Error ? err.message : c.loadFailed));
+  };
+
+  useEffect(() => {
+    if (source !== "imou" || imou) return;
+    api.cameras
+      .imouAccount()
+      .then((account) => {
+        setImou(account);
+        if (account.connected) loadDevices();
+      })
+      .catch((err) => setImouError(err instanceof Error ? err.message : c.loadFailed));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source]);
+
+  const disconnectImou = async () => {
+    if (!window.confirm(c.imouDisconnectConfirm)) return;
+    try {
+      setImou(await api.cameras.disconnectImou());
+      setDevices(null);
+    } catch (err) {
+      setImouError(err instanceof Error ? err.message : c.loadFailed);
+    }
+  };
+
   const createCamera = async () => {
-    if (!name.trim()) {
+    const cameraName = name.trim() || (source === "imou" ? device?.name : "");
+    if (!cameraName) {
       setCreateError(c.nameRequired);
       return;
     }
-    if (!effectiveBridgeId) {
+    if (source === "imou" && !device) {
+      setCreateError(c.imouDeviceRequired);
+      return;
+    }
+    if (source === "bridge" && !effectiveBridgeId) {
       setCreateError(c.bridgeRequired);
       return;
     }
-    if (!streamPath.trim()) {
+    if (source === "bridge" && !streamPath.trim()) {
       setCreateError(c.streamPathRequired);
       return;
     }
@@ -362,10 +470,11 @@ function CamerasSection({
     setCreateError("");
     try {
       await api.cameras.create({
-        name: name.trim(),
+        name: cameraName,
         location: location.trim() || undefined,
-        bridgeDeviceId: effectiveBridgeId,
-        streamPath: streamPath.trim(),
+        ...(source === "imou" && device
+          ? { source: "imou", imouDeviceId: device.deviceId, imouChannelId: device.channelId }
+          : { source: "bridge", bridgeDeviceId: effectiveBridgeId, streamPath: streamPath.trim() }),
       });
       setName("");
       setLocation("");
@@ -379,6 +488,9 @@ function CamerasSection({
       setCreating(false);
     }
   };
+
+  // The add form appears once there is something to add from.
+  const ready = source === "bridge" || Boolean(imou?.connected);
 
   const toggleActive = async (cam: Camera) => {
     setBusyId(cam.id);
@@ -394,58 +506,110 @@ function CamerasSection({
     <>
       <Card className="class-post-form">
         <h3 className="page-header__title">{c.cameraFormTitle}</h3>
-        {activeBridges.length === 0 && (
+        <Field label={c.sourceLabel}>
+          <Select value={source} onChange={(e) => onSource(e.target.value as CameraSource)}>
+            <option value="imou">{c.sourceImou}</option>
+            <option value="bridge">{c.sourceBridge}</option>
+          </Select>
+        </Field>
+        <p className="page-subtitle">{source === "imou" ? c.sourceImouHint : c.sourceBridgeHint}</p>
+
+        {source === "bridge" && activeBridges.length === 0 && (
           <div className="alert alert--amber">{c.noBridgesForCamera}</div>
+        )}
+        {source === "imou" && imouError && <div className="alert alert--rose">{imouError}</div>}
+        {source === "imou" && imou && !imou.connected && (
+          <ImouConnect
+            onConnected={(account) => {
+              setImou(account);
+              loadDevices();
+            }}
+          />
         )}
         {createError && (
           <div className="alert alert--rose">{createError}</div>
         )}
-        <div className="form-grid">
-          <Field label={c.nameLabel}>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={c.cameraNamePlaceholder}
-            />
-          </Field>
-          <Field label={c.locationLabel}>
-            <Input
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              placeholder={c.locationPlaceholder}
-            />
-          </Field>
-          <Field label={c.bridgeLabel}>
-            <select
-              className="ds-select"
-              value={effectiveBridgeId}
-              onChange={(e) => setBridgeDeviceId(e.target.value)}
-              disabled={activeBridges.length === 0}
-            >
-              <option value="">{c.selectBridge}</option>
-              {activeBridges.map((b) => (
-                <option key={b.deviceId} value={b.deviceId}>
-                  {b.name} ({b.deviceId})
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label={c.streamPathLabel}>
-            <Input
-              value={streamPath}
-              onChange={(e) => setStreamPath(e.target.value)}
-              placeholder={c.streamPathPlaceholder}
-            />
-          </Field>
-        </div>
-        <Button
-          variant="sky"
-          solid
-          onClick={createCamera}
-          disabled={creating || activeBridges.length === 0}
-        >
-          {creating ? c.creating : c.createCamera}
-        </Button>
+        {ready && (
+          <>
+            <div className="form-grid">
+              {source === "imou" && (
+                <Field label={c.imouDeviceLabel}>
+                  <Select
+                    value={device ? deviceKey(device) : ""}
+                    onChange={(e) => setDeviceId(e.target.value)}
+                    disabled={!devices?.length}
+                  >
+                    {!devices?.length && <option value="">{devices ? c.imouNoDevices : imouError ? "—" : c.imouLoadingDevices}</option>}
+                    {devices?.map((d) => (
+                      <option key={deviceKey(d)} value={deviceKey(d)}>
+                        {d.name} ({d.online ? c.online : c.offline})
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              <Field label={c.nameLabel}>
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={(source === "imou" && device?.name) || c.cameraNamePlaceholder}
+                />
+              </Field>
+              <Field label={c.locationLabel}>
+                <Input
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder={c.locationPlaceholder}
+                />
+              </Field>
+              {source === "bridge" && (
+                <>
+                  <Field label={c.bridgeLabel}>
+                    <Select
+                      value={effectiveBridgeId}
+                      onChange={(e) => setBridgeDeviceId(e.target.value)}
+                      disabled={activeBridges.length === 0}
+                    >
+                      <option value="">{c.selectBridge}</option>
+                      {activeBridges.map((b) => (
+                        <option key={b.deviceId} value={b.deviceId}>
+                          {b.name} ({b.deviceId})
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label={c.streamPathLabel}>
+                    <Input
+                      value={streamPath}
+                      onChange={(e) => setStreamPath(e.target.value)}
+                      placeholder={c.streamPathPlaceholder}
+                    />
+                  </Field>
+                </>
+              )}
+            </div>
+            <div className="class-post__actions">
+              <Button
+                variant="sky"
+                solid
+                onClick={createCamera}
+                disabled={creating || (source === "imou" ? !device : activeBridges.length === 0)}
+              >
+                {creating ? c.creating : c.createCamera}
+              </Button>
+              {source === "imou" && (
+                <>
+                  <Button variant="outline" onClick={loadDevices}>
+                    {c.imouReload}
+                  </Button>
+                  <Button variant="outline" onClick={disconnectImou}>
+                    {c.imouDisconnect}
+                  </Button>
+                </>
+              )}
+            </div>
+          </>
+        )}
       </Card>
 
       <Card>
@@ -466,15 +630,19 @@ function CamerasSection({
                   label={cam.active ? c.active : c.inactive}
                   color={cam.active ? C.emerald : C.slate}
                 />
-                <span className="class-post__meta">{cam.bridgeDeviceId}</span>
+                <span className="class-post__meta">
+                  {cam.source === "imou" ? c.sourceImou : `${c.sourceBridge}: ${cam.bridgeDeviceId ?? "—"}`}
+                </span>
               </div>
               <div className="class-post__title">{cam.name}</div>
               {cam.location && (
                 <div className="class-post__meta">{cam.location}</div>
               )}
-              <div className="class-post__meta ds-readonly--mono">
-                {c.streamPathLabel}: {cam.streamPath}
-              </div>
+              {cam.source === "bridge" && (
+                <div className="class-post__meta ds-readonly--mono">
+                  {c.streamPathLabel}: {cam.streamPath}
+                </div>
+              )}
               <div className="class-post__actions">
                 <Button
                   variant={cam.active ? "outline" : "emerald"}
@@ -679,6 +847,9 @@ export function Cameras() {
     deviceId: string;
     secretKey: string;
   } | null>(null);
+  // Most need no computer, so that is what a new page offers first.
+  const [chosenSource, setChosenSource] = useState<CameraSource | null>(null);
+  const source = chosenSource ?? (bridges.length > 0 ? "bridge" : "imou");
 
   const loadBridges = () => {
     setLoadingBridges(true);
@@ -743,17 +914,6 @@ export function Cameras() {
         </>
       )}
 
-      {/* ── Bridge management ── */}
-      <h3 className="section-heading mt-18">{c.bridgeSectionTitle}</h3>
-      <BridgesSection
-        t={t}
-        bridges={bridges}
-        loadingBridges={loadingBridges}
-        errorBridges={errorBridges}
-        onReload={reload}
-        onSecret={(deviceId, secretKey) => setSecret({ deviceId, secretKey })}
-      />
-
       {/* ── Camera management ── */}
       <h3 className="section-heading mt-18">{c.cameraSectionTitle}</h3>
       <CamerasSection
@@ -762,13 +922,32 @@ export function Cameras() {
         bridges={bridges}
         loadingCameras={loadingCameras}
         errorCameras={errorCameras}
+        source={source}
+        onSource={setChosenSource}
         onReload={reload}
       />
 
-      {/* ── Phase 8: Event timeline ── */}
-      <h3 className="section-heading mt-18">{c.eventsSectionTitle}</h3>
-      <p className="page-subtitle">{c.eventsSubtitle}</p>
-      <EventsSection t={t} cameras={cameras} />
+      {/* The computer and its detection events: nothing to do with Imou cameras. */}
+      {source === "bridge" && (
+        <>
+          <h3 className="section-heading mt-18">{c.bridgeSectionTitle}</h3>
+          <BridgesSection
+            t={t}
+            bridges={bridges}
+            loadingBridges={loadingBridges}
+            errorBridges={errorBridges}
+            onReload={reload}
+            onSecret={(deviceId, secretKey) => setSecret({ deviceId, secretKey })}
+          />
+        </>
+      )}
+      {bridges.length > 0 && (
+        <>
+          <h3 className="section-heading mt-18">{c.eventsSectionTitle}</h3>
+          <p className="page-subtitle">{c.eventsSubtitle}</p>
+          <EventsSection t={t} cameras={cameras} />
+        </>
+      )}
 
       {secret && (
         <SecretModal

@@ -1,8 +1,9 @@
-// docs/CCTV_INTEGRATION_PLAN.md, Phase 7 — reusable single-camera HLS feed.
-// Uses hls.js for broad browser support (Chrome, Firefox, Edge); falls back
-// to the browser's native HLS player on Safari. Fetches a short-lived signed
-// stream URL from GET /cameras/:id/stream-url (Phase 4) so the actual bridge
-// tunnel URL is never exposed to the client directly.
+// One camera's live picture (docs/CAMERA_GUIDE.md). Nothing plays until
+// "দেখুন" is pressed, and it stops by itself after a few minutes: a forgotten
+// page must not use up the internet or Imou's free video data.
+// hls.js plays it (Chrome, Firefox, Edge, the apps); Safari plays HLS itself.
+// The link comes from GET /cameras/:id/stream-url and is short-lived; the
+// camera's real address never reaches this page.
 
 import { useEffect, useRef, useState } from "react";
 // hls.js ভারী — শুধু ক্যামেরা স্ট্রিম চালুর সময় dynamic import (ধাপ ৪), পেজ লোডে নয়।
@@ -10,137 +11,133 @@ import type Hls from "hls.js";
 import { api } from "../lib/api";
 import { C } from "../theme/colors";
 import { useLanguage } from "../context/AppSettingsContext";
+import { Button } from "./ui";
 
 export interface CameraFeedProps {
   cameraId: number;
   name: string;
   location: string;
   active: boolean;
-  /** Pixel height of the video element. Defaults to 180. */
-  height?: number;
 }
 
-export function CameraFeed({ cameraId, name, location, active, height = 180 }: CameraFeedProps) {
+type FeedState = "idle" | "loading" | "playing" | "ended" | "error";
+
+export function CameraFeed({ cameraId, name, location, active }: CameraFeedProps) {
   const { t } = useLanguage();
   const c = t.cameras;
   const videoRef = useRef<HTMLVideoElement>(null);
-  const hlsRef = useRef<Hls | null>(null);
-  const [streamError, setStreamError] = useState("");
-  // Initial state mirrors `active` so the spinner shows immediately on mount
-  // without needing a synchronous setState call inside the effect body.
-  const [loading, setLoading] = useState(active);
+  const [state, setState] = useState<FeedState>("idle");
+  const [error, setError] = useState("");
+
+  const watching = active && (state === "loading" || state === "playing");
+
+  const start = () => {
+    setError("");
+    setState("loading");
+  };
 
   useEffect(() => {
-    if (!active) {
-      return;
-    }
+    if (!watching) return;
+    const video = videoRef.current;
+    if (!video) return;
 
     let cancelled = false;
-    const videoEl = videoRef.current;
-    // Copy videoRef into a local variable so the cleanup closure holds a stable
-    // reference even if React reassigns the ref before cleanup runs.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- setLoading/setStreamError reset state at the start of each new fetch; the loading spinner is already visible via initial state so there is no cascading-render concern
-    setLoading(true);
-    setStreamError("");
+    let hls: Hls | null = null;
+    let timer = 0;
+    const fail = (message: string) => {
+      if (cancelled) return;
+      setError(message);
+      setState("error");
+    };
 
-    api.cameras
-      .getStreamUrl(cameraId)
-      .then(async ({ streamUrl }) => {
-        if (cancelled || !videoRef.current) return;
-        setLoading(false);
+    (async () => {
+      let link: { streamUrl: string; stopAfter: number };
+      try {
+        link = await api.cameras.getStreamUrl(cameraId);
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : c.streamUrlFailed);
+      }
+      const { default: HlsLib } = await import("hls.js");
+      // এর মধ্যে বন্ধ করা বা পেজ বদলানো হতে পারে।
+      if (cancelled) return;
 
-        const { default: HlsLib } = await import("hls.js");
-        // dynamic import-এর সময় কম্পোনেন্ট বন্ধ/বদলে যেতে পারে।
-        if (cancelled || !videoRef.current) return;
-
-        if (HlsLib.isSupported()) {
-          const hls = new HlsLib({
-            // Disable web-worker so no extra worker file is needed in the build
-            enableWorker: false,
-            // Low-latency tuning: keep live playback close to the edge
-            liveSyncDurationCount: 2,
-          });
-          hlsRef.current = hls;
-          hls.loadSource(streamUrl);
-          hls.attachMedia(videoRef.current);
-          hls.on(HlsLib.Events.ERROR, (_evt, data) => {
-            if (data.fatal) {
-              setStreamError(c.streamError);
-              hls.destroy();
-              hlsRef.current = null;
-            }
-          });
-        } else if (videoRef.current.canPlayType("application/vnd.apple.mpegurl")) {
-          // Safari — native HLS support
-          videoRef.current.src = streamUrl;
-        } else {
-          setStreamError(c.hlsUnsupported);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLoading(false);
-          setStreamError(c.streamUrlFailed);
-        }
-      });
+      timer = window.setTimeout(() => setState("ended"), link.stopAfter * 1000);
+      if (HlsLib.isSupported()) {
+        hls = new HlsLib({
+          // Disable web-worker so no extra worker file is needed in the build
+          enableWorker: false,
+          // Keep live playback close to the edge
+          liveSyncDurationCount: 2,
+          // A camera that was asleep needs some seconds to begin sending.
+          manifestLoadingMaxRetry: 5,
+          levelLoadingMaxRetry: 5,
+          manifestLoadingRetryDelay: 1500,
+          levelLoadingRetryDelay: 1500,
+        });
+        hls.on(HlsLib.Events.ERROR, (_evt, data) => {
+          if (data.fatal) fail(c.streamError);
+        });
+        hls.loadSource(link.streamUrl);
+        hls.attachMedia(video);
+      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.onerror = () => fail(c.streamError);
+        video.src = link.streamUrl;
+      } else {
+        fail(c.hlsUnsupported);
+      }
+    })().catch(() => fail(c.streamUrlFailed));
 
     return () => {
       cancelled = true;
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
-      // Use a local variable so cleanup captures a stable DOM reference.
-      const video = videoEl;
-      if (video) {
-        video.src = "";
-        video.load();
-      }
+      window.clearTimeout(timer);
+      hls?.destroy();
+      video.onerror = null;
+      video.removeAttribute("src");
+      video.load();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraId, active]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- texts only; a language change must not restart the video
+  }, [cameraId, watching]);
 
   return (
     <div className="camera-feed">
-      {/* Header */}
       <div className="camera-feed__header">
         <span className="camera-feed__name">{name}</span>
         {location && <span className="camera-feed__location">{location}</span>}
-        <span
-          className="camera-feed__dot"
-          // eslint-disable-next-line no-restricted-syntax -- color is runtime-computed (active state)
-          style={{ background: active ? C.emerald : C.slate }}
-          title={active ? c.active : c.inactive}
-        />
+        {watching ? (
+          <Button variant="outline" onClick={() => setState("idle")}>
+            {c.stopWatching}
+          </Button>
+        ) : (
+          <span
+            className="camera-feed__dot"
+            // eslint-disable-next-line no-restricted-syntax -- color is runtime-computed (active state)
+            style={{ background: active ? C.emerald : C.slate }}
+            title={active ? c.active : c.inactive}
+          />
+        )}
       </div>
 
-      {/* Video area */}
-      <div
-        className="camera-feed__stage"
-        // eslint-disable-next-line no-restricted-syntax -- height is a runtime prop, cannot be a static class
-        style={{ height }}
-      >
-        {!active && (
-          <div className="camera-feed__overlay">{c.cameraInactive}</div>
-        )}
-        {active && loading && (
-          <div className="camera-feed__overlay">{c.streamLoading}</div>
-        )}
-        {active && !loading && streamError && (
-          <div className="camera-feed__overlay camera-feed__overlay--error">
-            {streamError}
+      <div className="camera-feed__stage">
+        {!active && <div className="camera-feed__overlay">{c.cameraInactive}</div>}
+        {active && !watching && (
+          <div className="camera-feed__overlay">
+            {state === "error" && <span className="camera-feed__overlay--error">{error}</span>}
+            {state === "ended" && <span>{c.autoStopped}</span>}
+            <Button variant="sky" solid onClick={start}>
+              {state === "idle" ? c.watch : c.watchAgain}
+            </Button>
           </div>
         )}
-        {active && (
+        {active && state === "loading" && <div className="camera-feed__overlay">{c.streamLoading}</div>}
+        {watching && (
           <video
             ref={videoRef}
             autoPlay
             muted
             playsInline
+            controls={state === "playing"}
+            onPlaying={() => setState("playing")}
             className="camera-feed__video"
-            // Hide the element while loading or in error state so the black
-            // frame never flickers through
-            aria-hidden={loading || !!streamError}
           />
         )}
       </div>

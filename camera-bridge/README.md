@@ -55,6 +55,12 @@ docker compose up -d
 
 **২. Frigate কনফিগার করুন (আপনার ক্যামেরার RTSP লিংক বসান)**
 
+শুধু ভিডিও দেখতে চাইলে এত কিছু লাগে না — `docs/CAMERA_GUIDE.md` দেখুন।
+Imou/Dahua ক্যামেরার ঠিকানা `config.yml`-এ আগে থেকেই লেখা: শুধু `CAMERA_IP`
+বদলান, আর পাসওয়ার্ডটা `docker-compose.yml`-এর পাশে `.env` ফাইলে
+`CAMERA_PASSWORD=...` লিখে রাখুন। `mediamtx-config/mediamtx.yml`-এ অ্যাডমিন
+প্যানেলের Device ID ও Secret Key বসান।
+
 `docker-compose.yml`-এর পাশের `frigate-config/config.yml` ফাইলটা Notepad
 দিয়ে খুলে প্রতিটা ক্যামেরার RTSP লিংক বসান (ক্যামেরার নিজস্ব
 ম্যানুয়াল/অ্যাপে এই লিংক পাওয়া যায়, সাধারণত

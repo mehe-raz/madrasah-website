@@ -24,3 +24,7 @@ hardware-bridge/pending-punches.json*
 
 # desktop (Windows app): build tools downloaded by npm run dist
 desktop/.cache/
+
+# Frigate keeps its database and settings backups beside its config
+frigate-config/*
+!frigate-config/config.yml

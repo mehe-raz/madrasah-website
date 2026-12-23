@@ -45,14 +45,15 @@ services:
     # count/resolution — 128mb is Frigate's own documented starting point
     # for a couple of cameras; raise it (see Frigate's docs) if you add more.
     shm_size: "128mb"
-    devices:
-      # Optional hardware video decode passthrough (Intel/AMD GPU on the
-      # bridge machine) — safe to leave even if the device doesn't exist
-      # on a given machine is NOT true for Docker, so comment this out on
-      # a bridge machine with no /dev/dri (e.g. a Raspberry Pi without one).
-      - /dev/dri:/dev/dri
+    # Hardware video decode (Linux machine with an Intel/AMD GPU only). Docker
+    # refuses to start the container where /dev/dri does not exist, e.g. on
+    # Windows, so it is off here.
+    # devices:
+    #   - /dev/dri:/dev/dri
     volumes:
-      - ./frigate-config/config.yml:/config/config.yml:ro
+      # The whole folder, writable: Frigate updates its own settings file to
+      # newer versions and keeps its database beside it.
+      - ./frigate-config:/config
       - frigate-storage:/media/frigate
       - /etc/localtime:/etc/localtime:ro
     ports:
@@ -60,6 +61,9 @@ services:
       - "8554:8554"   # Frigate's built-in RTSP restream (go2rtc)
     environment:
       FRIGATE_MQTT_HOST: mosquitto
+      # From the .env file beside this one: the camera's password stays out of
+      # frigate-config/config.yml (which is in git).
+      FRIGATE_RTSP_PASSWORD: ${CAMERA_PASSWORD:-}
 
   mediamtx:
     image: bluenviron/mediamtx:latest
@@ -68,12 +72,8 @@ services:
     volumes:
       - ./mediamtx-config/mediamtx.yml:/mediamtx.yml:ro
     ports:
-      - "8554:8554"   # RTSP publish/read — NOTE: conflicts with Frigate's
-                       # port above if both run on the same host; change one
-                       # of the two (e.g. MediaMTX -> 8555) if you hit a
-                       # "port already in use" error on `docker compose up`.
-      - "8888:8888"   # HLS output — this is what cameras.streamPath (Phase
-                       # 1/4) points at, e.g. http://bridge-tunnel/8888/gate/
+      # Only HLS. Its RTSP port is not published: Frigate already uses 8554.
+      - "8888:8888"   # cameras.streamPath "gate" -> http://<tunnel>/gate/index.m3u8
 
 volumes:
   mosquitto-data:

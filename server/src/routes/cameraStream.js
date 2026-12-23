@@ -10,129 +10,109 @@
 // (routes/cameras.js's GET /:id/stream-url issues it; lib/cameraStreamAuth.js
 // verifies it here) instead.
 //
-// Two routes, deliberately NOT a single wildcard route (Express 5 changed
-// wildcard/splat syntax and this repo has no prior example of it to copy —
-// sticking to plain named params keeps this on well-trodden ground):
-//   GET /:cameraId/index.m3u8   — the HLS playlist
-//   GET /:cameraId/:segment      — one .ts/.m4s segment referenced by it
+//   GET /:cameraId/index.m3u8  — the bridge's playlist (MediaMTX)
+//   GET /:cameraId/media?u=…   — everything else: a playlist or a piece of video
+//                                whose real address is sealed in "u". An Imou
+//                                camera (docs/CAMERA_GUIDE.md) starts here.
 //
-// What this hides: the bridge's real tunnel URL (Cloudflare Tunnel/
-// Tailscale address) never reaches the browser — every request the client
-// makes stays on this app's own domain; this route fetches from the real
-// address server-side and streams the bytes back. The playlist's segment
-// lines are rewritten to point back through this same proxy (with the
-// token re-attached) rather than at the bridge directly, so segment
-// requests get the same treatment as the playlist itself.
-//
-// Testable without a real camera only if a test RTSP source is fed into a
-// real MediaMTX instance somewhere reachable — see the plan doc's Phase 4
-// note. Cannot be verified with a fake/curl body the way Phase 3's event
-// route could.
+// What this hides: the real address (the bridge's tunnel, or Imou's, which lets
+// anyone who has it watch) never reaches the browser. Every address inside a
+// playlist is replaced by a sealed link back to this route, so it does not
+// matter how the source names its files or whether it uses nested playlists.
 // ============================================================================
 
 const express = require("express");
 const db = require("../db");
-const { verifyStreamToken } = require("../lib/cameraStreamAuth");
+const { verifyStreamToken, mediaLink, openAddress } = require("../lib/cameraStreamAuth");
 
 const router = express.Router();
 
-// Looks up the camera + its bridge's tunnelUrl fresh on every request
-// (not just at token-issue time) — if an Admin deactivates the camera or
-// bridge, or clears the tunnel URL, while a token is still technically
-// unexpired, playback stops immediately instead of waiting out the token's
-// remaining TTL.
-async function resolveStreamBase(cameraId) {
+// Read fresh on every request (not just at token-issue time) — if an Admin
+// deactivates the camera or bridge, or clears the tunnel URL, playback stops
+// immediately instead of waiting out the token's remaining TTL.
+// Returns null when the camera may not be watched. For a bridge camera:
+// "playlist" is its address and "login" what its MediaMTX asks for (the bridge's
+// own Device ID + Secret Key), so that knowing the tunnel address is not enough
+// to watch. An Imou camera has neither: its links carry the address.
+async function findSource(cameraId) {
   const camera = await db.get(
-    `SELECT id, "bridgeDeviceId", "streamPath" FROM cameras WHERE id = $1 AND active = true`,
+    `SELECT c.source, c."streamPath", b."tunnelUrl", b."deviceId", b."secretKey"
+     FROM cameras c
+     LEFT JOIN camera_bridges b ON b."deviceId" = c."bridgeDeviceId" AND b.active = true
+     WHERE c.id = $1 AND c.active = true`,
     [cameraId]
   );
-  if (!camera || !camera.streamPath || !camera.bridgeDeviceId) return null;
+  if (!camera) return null;
+  if (camera.source === "imou") return {};
+  if (!camera.streamPath || !camera.tunnelUrl) return null;
 
-  const bridge = await db.get(
-    `SELECT "tunnelUrl" FROM camera_bridges WHERE "deviceId" = $1 AND active = true`,
-    [camera.bridgeDeviceId]
-  );
-  if (!bridge || !bridge.tunnelUrl) return null;
-
-  // Same convention as cameraSchemas.js's cameraCreateSchema comment:
-  // http://<bridge-tunnel>/<streamPath>/index.m3u8
-  const base = bridge.tunnelUrl.replace(/\/+$/, "");
+  // http://<bridge-tunnel>/<streamPath>/index.m3u8 (see cameraSchemas.js)
+  const base = camera.tunnelUrl.replace(/\/+$/, "");
   const streamPath = camera.streamPath.replace(/^\/+/, "").replace(/\/+$/, "");
-  return `${base}/${streamPath}`;
+  return {
+    playlist: `${base}/${streamPath}/index.m3u8`,
+    login: `Basic ${Buffer.from(`${camera.deviceId}:${camera.secretKey}`).toString("base64")}`,
+  };
 }
 
-// Rewrites an HLS playlist's segment references so the player keeps hitting
-// THIS proxy (with the token re-attached) instead of the real bridge URL
-// that MediaMTX itself would otherwise emit. Leaves #-comment/tag lines and
-// blank lines untouched; only non-empty, non-comment lines (segment
-// filenames) get the token query string appended.
-function rewritePlaylist(text, cameraId, token) {
+/** Replaces every address in an HLS playlist: whole lines and URI="…" in tags. */
+function rewritePlaylist(text, baseUrl, link) {
+  const swap = (ref) => link(new URL(ref, baseUrl).href);
   return text
     .split("\n")
     .map((line) => {
       const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) return line;
-      const sep = trimmed.includes("?") ? "&" : "?";
-      return `${trimmed}${sep}token=${token}`;
+      if (!trimmed) return line;
+      if (trimmed.startsWith("#")) return line.replace(/URI="([^"]+)"/g, (_, ref) => `URI="${swap(ref)}"`);
+      return swap(trimmed);
     })
     .join("\n");
 }
 
-async function proxySegment(req, res, cameraId, filename) {
-  const token = req.query.token;
+async function sendUpstream(res, cameraId, address, token, source) {
+  let upstream;
+  let body;
+  try {
+    // The login goes to the bridge itself and nowhere else.
+    const toBridge = source.login && new URL(address).origin === new URL(source.playlist).origin;
+    const headers = toBridge ? { Authorization: source.login } : {};
+    upstream = await fetch(address, { headers, signal: AbortSignal.timeout(20_000) });
+    body = Buffer.from(await upstream.arrayBuffer());
+  } catch (e) {
+    console.error("cameraStream: upstream fetch failed:", e.message);
+    return res.status(502).json({ error: "ক্যামেরায় পৌঁছানো যায়নি" });
+  }
+  // 502 even for "not found": a stream that is only just starting says that,
+  // and the player tries again only after a server error.
+  if (!upstream.ok) return res.status(502).json({ error: "স্ট্রিম পাওয়া যায়নি" });
+
+  // Live content changes constantly — never let a browser/CDN cache it.
+  res.set("Cache-Control", "no-store");
+  if (body.subarray(0, 7).toString() === "#EXTM3U") {
+    res.set("Content-Type", "application/vnd.apple.mpegurl");
+    // upstream.url: the address after any redirect.
+    return res.send(rewritePlaylist(body.toString("utf8"), upstream.url, (url) => mediaLink(cameraId, url, token)));
+  }
+  // Nothing but video or audio may be shown as such on this site's own address.
+  const type = upstream.headers.get("content-type") || "";
+  res.set("Content-Type", /^(video|audio)\/[\w.+-]+$/.test(type) ? type : "application/octet-stream");
+  res.send(body);
+}
+
+const play = (addressOf) => async (req, res) => {
+  const cameraId = Number(req.params.cameraId);
+  const { token } = req.query;
   if (!token || !verifyStreamToken(token, cameraId)) {
     return res.status(401).json({ error: "স্ট্রিম টোকেন অবৈধ বা মেয়াদোত্তীর্ণ" });
   }
+  const source = await findSource(cameraId);
+  const address = source && addressOf(req, cameraId, source);
+  if (!address) return res.status(400).json({ error: "এই ক্যামেরার স্ট্রিম এখন উপলব্ধ নয়" });
+  await sendUpstream(res, cameraId, address, token, source);
+};
 
-  const base = await resolveStreamBase(cameraId);
-  if (!base) {
-    return res
-      .status(400)
-      .json({ error: "এই ক্যামেরার স্ট্রিম এখন উপলব্ধ নয়" });
-  }
-
-  let upstream;
-  try {
-    upstream = await fetch(`${base}/${filename}`);
-  } catch (e) {
-    console.error("cameraStream: upstream fetch failed:", e.message);
-    return res.status(502).json({ error: "ক্যামেরা bridge-এ পৌঁছানো যায়নি" });
-  }
-
-  if (!upstream.ok) {
-    return res.status(upstream.status).json({ error: "স্ট্রিম পাওয়া যায়নি" });
-  }
-
-  const isPlaylist = filename.endsWith(".m3u8");
-  res.set(
-    "Content-Type",
-    isPlaylist ? "application/vnd.apple.mpegurl" : upstream.headers.get("content-type") || "application/octet-stream"
-  );
-  // Live HLS content changes constantly — never let a browser/CDN cache it.
-  res.set("Cache-Control", "no-store");
-
-  if (isPlaylist) {
-    const text = await upstream.text();
-    return res.send(rewritePlaylist(text, cameraId, token));
-  }
-
-  const buf = Buffer.from(await upstream.arrayBuffer());
-  res.send(buf);
-}
-
-router.get("/:cameraId/index.m3u8", async (req, res) => {
-  const cameraId = Number(req.params.cameraId);
-  await proxySegment(req, res, cameraId, "index.m3u8");
-});
-
-router.get("/:cameraId/:segment", async (req, res) => {
-  const cameraId = Number(req.params.cameraId);
-  // Only plausible HLS segment filenames — not a general-purpose open
-  // proxy for arbitrary paths on the bridge.
-  if (!/^[a-zA-Z0-9_-]+\.(ts|m4s)$/.test(req.params.segment)) {
-    return res.status(404).json({ error: "পাওয়া যায়নি" });
-  }
-  await proxySegment(req, res, cameraId, req.params.segment);
-});
+router.get("/:cameraId/index.m3u8", play((req, cameraId, source) => source.playlist));
+router.get("/:cameraId/media", play((req, cameraId) => openAddress(cameraId, req.query.u)));
 
 module.exports = router;
+module.exports.rewritePlaylist = rewritePlaylist;

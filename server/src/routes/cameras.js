@@ -13,6 +13,11 @@
 //     GET    /                     — list all cameras
 //     POST   /                     — add a camera
 //     PATCH  /:id                  — update camera fields / active toggle
+//   Imou account (cameras straight from the Imou cloud, docs/CAMERA_GUIDE.md):
+//     GET    /imou                 — is an account connected (never the secret)
+//     PUT    /imou                 — check App ID + App Secret, then save
+//     DELETE /imou                 — forget the account
+//     GET    /imou/devices         — cameras in that account, to pick from
 //
 // No hard DELETE on either resource — active toggle only. camera_events rows
 // reference cameras which reference bridges; hard-deleting either would
@@ -26,19 +31,20 @@
 
 const express = require("express");
 const crypto = require("crypto");
-const jwt = require("jsonwebtoken");
 const db = require("../db");
 const { requirePermission } = require("../middleware/rbac");
 const { validate } = require("../middleware/validate");
 const { recordAudit } = require("../lib/auditLog");
-const { JWT_SECRET } = require("../middleware/auth");
 const {
   cameraBridgeCreateSchema,
   cameraBridgeUpdateSchema,
   cameraCreateSchema,
   cameraUpdateSchema,
+  imouAccountSchema,
 } = require("../lib/cameraSchemas");
-const { STREAM_TOKEN_PURPOSE, STREAM_TOKEN_TTL } = require("../lib/cameraStreamAuth");
+const { STREAM_TOKEN_TTL, signStreamToken, mediaLink } = require("../lib/cameraStreamAuth");
+const { seal, open } = require("../lib/secretBox");
+const imou = require("../lib/imouCloud");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js
@@ -63,7 +69,7 @@ const BRIDGE_COLS =
 
 // Columns returned from cameras on every list/detail call.
 const CAMERA_COLS =
-  'id, name, location, "bridgeDeviceId", "streamPath", active, "createdAt"';
+  'id, name, location, source, "bridgeDeviceId", "streamPath", "imouDeviceId", "imouChannelId", active, "createdAt"';
 
 // Check that a bridgeDeviceId actually points at an active bridge row
 // before saving a camera — surfaces as a clean 400 instead of an FK
@@ -81,6 +87,78 @@ async function assertBridgeExists(bridgeDeviceId) {
     throw err;
   }
 }
+
+// ── Imou account ─────────────────────────────────────────────────────────────
+
+const IMOU_SECRET = "imou-app-secret";
+// Shorter than the link itself: Imou's free video data is small.
+const IMOU_STOP_AFTER = 5 * 60;
+
+async function imouAccount() {
+  const row = await db.get('SELECT "appId", "secretEnc", region FROM imou_account WHERE id = 1');
+  const appSecret = row && open(row.secretEnc, IMOU_SECRET);
+  if (!appSecret) throw new imou.ImouError("NO_ACCOUNT", "আগে Imou অ্যাকাউন্ট যুক্ত করুন");
+  return { appId: row.appId, appSecret, region: row.region };
+}
+
+// Imou's own problems (offline camera, wrong secret, quota) are shown as they are.
+const withImou = (handler) => async (req, res) => {
+  try {
+    await handler(req, res);
+  } catch (e) {
+    if (!(e instanceof imou.ImouError)) throw e;
+    res.status(400).json({ error: e.message });
+  }
+};
+
+router.get("/imou", async (req, res) => {
+  const row = await db.get('SELECT "appId", "secretEnc" FROM imou_account WHERE id = 1');
+  res.json({ connected: Boolean(row && open(row.secretEnc, IMOU_SECRET)), appId: row?.appId || "" });
+});
+
+router.put(
+  "/imou",
+  validate(imouAccountSchema),
+  withImou(async (req, res) => {
+    const { appId, appSecret } = req.body;
+    const region = await imou.findRegion(appId, appSecret);
+    await db.run(
+      `INSERT INTO imou_account (id, "appId", "secretEnc", region, "updatedAt") VALUES (1, $1, $2, $3, $4)
+       ON CONFLICT (id) DO UPDATE SET "appId" = excluded."appId", "secretEnc" = excluded."secretEnc",
+         region = excluded.region, "updatedAt" = excluded."updatedAt"`,
+      [appId, seal(appSecret, IMOU_SECRET), region, new Date().toISOString()]
+    );
+    await recordAudit({
+      action: "imou_account.connected",
+      actor: req.user,
+      entityType: "imou_account",
+      entityId: 1,
+      label: "Imou অ্যাকাউন্ট যুক্ত করা হয়েছে",
+      details: { region },
+    });
+    res.json({ connected: true, appId });
+  })
+);
+
+router.delete("/imou", async (req, res) => {
+  await db.run("DELETE FROM imou_account WHERE id = 1");
+  await recordAudit({
+    action: "imou_account.disconnected",
+    actor: req.user,
+    entityType: "imou_account",
+    entityId: 1,
+    label: "Imou অ্যাকাউন্ট বিচ্ছিন্ন করা হয়েছে",
+    details: {},
+  });
+  res.json({ connected: false, appId: "" });
+});
+
+router.get(
+  "/imou/devices",
+  withImou(async (req, res) => {
+    res.json(await imou.listDevices(await imouAccount()));
+  })
+);
 
 // ── Camera Bridge routes ──────────────────────────────────────────────────────
 
@@ -231,20 +309,31 @@ router.get("/", async (req, res) => {
 
 // POST / — add a new camera
 router.post("/", validate(cameraCreateSchema), async (req, res) => {
-  const { name, location, bridgeDeviceId, streamPath } = req.body;
+  const { name, location, source, bridgeDeviceId, streamPath, imouDeviceId, imouChannelId } = req.body;
 
-  try {
-    await assertBridgeExists(bridgeDeviceId);
-  } catch (e) {
-    if (e.status === 400) return res.status(400).json({ error: e.message });
-    throw e;
+  if (source === "bridge") {
+    try {
+      await assertBridgeExists(bridgeDeviceId);
+    } catch (e) {
+      if (e.status === 400) return res.status(400).json({ error: e.message });
+      throw e;
+    }
   }
 
   const row = await db.get(
-    `INSERT INTO cameras (name, location, "bridgeDeviceId", "streamPath", active, "createdAt")
-     VALUES ($1, $2, $3, $4, true, $5)
+    `INSERT INTO cameras (name, location, source, "bridgeDeviceId", "streamPath", "imouDeviceId", "imouChannelId", active, "createdAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8)
      RETURNING ${CAMERA_COLS}`,
-    [name, location || "", bridgeDeviceId, streamPath, new Date().toISOString()]
+    [
+      name,
+      location || "",
+      source,
+      bridgeDeviceId || null,
+      streamPath || "",
+      imouDeviceId || "",
+      imouChannelId || "",
+      new Date().toISOString(),
+    ]
   );
 
   await recordAudit({
@@ -252,8 +341,8 @@ router.post("/", validate(cameraCreateSchema), async (req, res) => {
     actor: req.user,
     entityType: "camera",
     entityId: row.id,
-    label: `নতুন ক্যামেরা যোগ: ${row.name} (bridge: ${row.bridgeDeviceId})`,
-    details: { bridgeDeviceId: row.bridgeDeviceId, streamPath: row.streamPath },
+    label: `নতুন ক্যামেরা যোগ: ${row.name} (${source === "imou" ? "Imou" : `bridge: ${row.bridgeDeviceId}`})`,
+    details: { source, bridgeDeviceId: row.bridgeDeviceId, streamPath: row.streamPath },
   });
 
   res.status(201).json(row);
@@ -329,14 +418,24 @@ router.patch("/:id", validate(cameraUpdateSchema), async (req, res) => {
 // `xhrSetup`/`withCredentials` override to do that) — a bearer token in
 // the URL works with zero extra client-side config, same principle as an
 // S3/CloudFront presigned URL.
-router.get("/:id/stream-url", async (req, res) => {
+//
+// An Imou camera's link carries Imou's real address sealed inside it
+// (lib/cameraStreamAuth.js), played through the same proxy.
+router.get("/:id/stream-url", withImou(async (req, res) => {
   const id = Number(req.params.id);
   const camera = await db.get(
-    `SELECT id, "bridgeDeviceId", "streamPath" FROM cameras WHERE id = $1 AND active = true`,
+    `SELECT ${CAMERA_COLS} FROM cameras WHERE id = $1 AND active = true`,
     [id]
   );
   if (!camera) {
     return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
+  }
+  if (camera.source === "imou") {
+    const address = await imou.liveAddress(await imouAccount(), camera.imouDeviceId, camera.imouChannelId || "0");
+    return res.json({
+      streamUrl: mediaLink(camera.id, address, signStreamToken(camera.id)),
+      stopAfter: IMOU_STOP_AFTER,
+    });
   }
   if (!camera.streamPath) {
     return res
@@ -361,19 +460,14 @@ router.get("/:id/stream-url", async (req, res) => {
     });
   }
 
-  const token = jwt.sign(
-    { cameraId: camera.id, purpose: STREAM_TOKEN_PURPOSE },
-    JWT_SECRET,
-    { expiresIn: STREAM_TOKEN_TTL }
-  );
-
   // Relative path — same origin as the rest of the API, works behind
   // whatever domain/tunnel this app itself is already served from.
   res.json({
-    streamUrl: `/api/camera-stream/${camera.id}/index.m3u8?token=${token}`,
-    expiresIn: STREAM_TOKEN_TTL,
+    streamUrl: `/api/camera-stream/${camera.id}/index.m3u8?token=${signStreamToken(camera.id)}`,
+    // The player stops itself just before the link does.
+    stopAfter: STREAM_TOKEN_TTL - 15,
   });
-});
+}));
 
 // ── Camera Events routes (Phase 8) ───────────────────────────────────────────
 //
