@@ -1027,6 +1027,7 @@ export interface DeviceCommandRow {
 // "shown once" contract as the server route.
 export interface AttendanceDeviceCreateResponse extends AttendanceDevice {
   secretKey: string;
+  serverHost?: string | null;
 }
 
 // POST /:id/regenerate-secret returns a smaller shape than create (no
@@ -1035,6 +1036,7 @@ export interface AttendanceDeviceSecretResponse {
   id: number;
   deviceId: string;
   secretKey: string;
+  serverHost?: string | null;
 }
 
 // GET /:id/latest-scan (docs/ATTENDANCE_DEVICE_SELFSERVICE_PLAN.md, Phase

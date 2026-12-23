@@ -16,6 +16,12 @@ import {
 // prove the machine accepts the commands: that is checked in ভাগ ৭ on a real
 // F22/F18, and the expected strings here must then be corrected to match.
 
+describe("door unlock", () => {
+  it("becomes one fixed command, whatever the payload", () => {
+    expect(toDeviceCommand({ type: TYPES.DOOR_UNLOCK, payload: '{"x":"\\tDATA"}' })).toEqual({ ok: true, command: "AC_UNLOCK" });
+  });
+});
+
 describe("isValidPin", () => {
   it("accepts short alphanumeric PINs only", () => {
     expect(isValidPin("1")).toBe(true);

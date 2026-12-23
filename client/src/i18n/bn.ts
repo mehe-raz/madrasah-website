@@ -1140,6 +1140,13 @@ export const bn = {
     retryConfirm: "ব্যর্থ নির্দেশগুলো এখনকার অবস্থা অনুযায়ী আবার পাঠানো হবে। এগিয়ে যাবেন?",
     retryDone: "{count}টি নির্দেশ আবার পাঠানোর জন্য জমা হয়েছে।",
     retryError: "আবার পাঠানো সম্ভব হয়নি।",
+    unlockDoor: "দরজা খুলুন",
+    unlockConfirm: "\"{name}\"-এর দরজা এখনই খুলবেন?",
+    unlockWaiting: "মেশিনে নির্দেশ যাচ্ছে, কয়েক সেকেন্ড অপেক্ষা করুন...",
+    unlockDone: "মেশিন দরজা খোলার নির্দেশ মেনেছে।",
+    unlockFailed: "দরজা খোলা যায়নি।",
+    unlockNoAnswer: "মেশিন সাড়া দেয়নি। দরজা খুলেছে কিনা নিজে দেখে নিন।",
+    cmdTypeDoorUnlock: "দরজা খোলা",
     cmdTypeUserGroup: "ব্যক্তির গ্রুপ বদল (ছুটির পাস)",
     cmdTypeGroupTimezone: "গেট চালু/বন্ধ (ছাত্র গ্রুপের সময়)",
     cmdStatusPending: "অপেক্ষায়",
@@ -1185,7 +1192,7 @@ export const bn = {
     // protocol-specific connect instructions inside the secret modal.
     connectTitle: "কীভাবে কানেক্ট করবেন",
     connectPushAdmsNote:
-      "ডিভাইসের মেনুতে গিয়ে Server/IP ঘরে নিচের ঠিকানা, Port ঘরে নিচের পোর্ট নাম্বার বসান, আর Comm Key ঘরে উপরের সিক্রেট কী-টাই বসান। ডিভাইসের নিজস্ব \"Device ID\"/\"Serial Number\" সেটিংসেও উপরের ডিভাইস আইডিটাই হুবহু বসাতে হবে। কোনো প্রোগ্রাম ইনস্টল করা লাগবে না। কিছু সস্তা মডেল HTTPS সাপোর্ট নাও করতে পারে — কাজ না করলে আমাদের সাথে যোগাযোগ করুন।",
+      "ডিভাইসের মেনুতে গিয়ে Server/IP ঘরে নিচের ঠিকানা, Port ঘরে নিচের পোর্ট নাম্বার বসান, আর HTTPS ও Domain Name চালু করুন। Comm Key-র ঘর থাকলে উপরের সিক্রেট কী বসান, না থাকলে লাগবে না। উপরের ডিভাইস আইডি অবশ্যই মেশিনের Serial Number (SN)-এর সাথে হুবহু মিলতে হবে, আর নম্বরটা কাউকে দেবেন না। কোনো প্রোগ্রাম ইনস্টল করা লাগবে না। কিছু সস্তা মডেল HTTPS সাপোর্ট নাও করতে পারে — কাজ না করলে আমাদের সাথে যোগাযোগ করুন।",
     connectServerLabel: "সার্ভার ঠিকানা (Domain)",
     connectPortLabel: "পোর্ট",
     connectKeyReaderNote:

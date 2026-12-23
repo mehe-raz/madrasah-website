@@ -26,6 +26,7 @@ const registryDb = require("../registryDb");
 // docs/GATE_ACCESS_PLAN.md, ভাগ ৫ — per-machine contact/command status.
 const { connectionState, readSeenMap } = require("../lib/deviceStatus");
 const { retryFailedCommands } = require("../lib/deviceCommandRetry");
+const { enqueueDoorUnlock } = require("../lib/deviceCommands");
 
 const { kioskKey } = require("../lib/kioskKey");
 
@@ -38,6 +39,13 @@ router.use(requirePermission("attendance"));
 
 function generateSecret() {
   return crypto.randomBytes(24).toString("hex");
+}
+
+// The address a machine must call. The site itself may live on another host
+// (Vercel) that does not serve /iclock, so the page cannot guess it. Render sets
+// RENDER_EXTERNAL_HOSTNAME by itself; null = the page's own address is right.
+function machineServerHost() {
+  return process.env.DEVICE_SERVER_HOST || process.env.RENDER_EXTERNAL_HOSTNAME || null;
 }
 
 // secretKey deliberately excluded here — only ever returned once, at
@@ -54,11 +62,11 @@ router.get("/", async (req, res) => {
     readSeenMap(),
     db.all(
       `SELECT "deviceId", status, COUNT(*)::int AS n FROM device_commands
-        WHERE status IN ('pending', 'sent', 'failed') GROUP BY "deviceId", status`
+        WHERE status IN ('pending', 'sent', 'failed') AND type <> 'door_unlock' GROUP BY "deviceId", status`
     ),
     db.all(
       `SELECT DISTINCT ON ("deviceId") "deviceId", error FROM device_commands
-        WHERE status = 'failed' ORDER BY "deviceId", id DESC`
+        WHERE status = 'failed' AND type <> 'door_unlock' ORDER BY "deviceId", id DESC`
     ),
   ]);
   const now = Date.now();
@@ -108,6 +116,32 @@ router.post("/:id/commands/retry", requirePermission("gate"), async (req, res) =
     label: `ব্যর্থ নির্দেশ আবার পাঠানো: ${device.deviceId} (${retried}টি)`,
   });
   res.json({ ok: true, retried });
+});
+
+// Open the door once, from the phone. Refused unless the machine is in contact:
+// the command must reach it within seconds or not at all.
+router.post("/:id/unlock", requirePermission("gate"), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "অবৈধ আইডি" });
+  const device = await db.get(
+    `SELECT id, "deviceId", name FROM attendance_devices WHERE id = $1 AND active = true AND protocol = 'push_adms'`,
+    [id]
+  );
+  if (!device) return res.status(404).json({ error: "চালু কোনো Push/ADMS মেশিন পাওয়া যায়নি" });
+  const lastSeenAt = (await readSeenMap()).get(device.deviceId) || null;
+  if (connectionState(lastSeenAt) !== "online") {
+    return res.status(409).json({ error: "মেশিনের সাথে এখন যোগাযোগ নেই, তাই দরজা খোলা যাচ্ছে না" });
+  }
+
+  const commandId = await enqueueDoorUnlock(device.id);
+  await recordAudit({
+    action: "attendanceDevice.doorUnlocked",
+    actor: req.user,
+    entityType: "attendance_devices",
+    entityId: device.id,
+    label: `দরজা খোলার নির্দেশ: ${device.name || device.deviceId}`,
+  });
+  res.json({ ok: true, commandId });
 });
 
 // docs/ATTENDANCE_DEVICE_SELFSERVICE_PLAN.md, Phase 2C — staff-
@@ -238,7 +272,7 @@ router.post("/", requirePermission("gate"), validate(attendanceDeviceCreateSchem
     label: `নতুন হাজিরা ডিভাইস যোগ: ${row.deviceId}`,
   });
 
-  res.status(201).json({ ...row, secretKey });
+  res.status(201).json({ ...row, secretKey, serverHost: machineServerHost() });
 });
 
 router.put("/:id", requirePermission("gate"), validate(attendanceDeviceUpdateSchema), async (req, res) => {
@@ -288,7 +322,7 @@ router.post("/:id/regenerate-secret", requirePermission("gate"), async (req, res
     label: `ডিভাইস সিক্রেট রিজেনারেট: ${row.deviceId}`,
   });
 
-  res.json({ id: row.id, deviceId: row.deviceId, secretKey });
+  res.json({ id: row.id, deviceId: row.deviceId, secretKey, serverHost: machineServerHost() });
 });
 
 module.exports = router;

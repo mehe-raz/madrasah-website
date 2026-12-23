@@ -1318,6 +1318,9 @@ export const api = {
     kioskOptions: (id: number, body: { hideMeta: boolean; from: string; to: string }) =>
       request<{ ok: boolean }>(`/attendance-devices/${id}/kiosk-options`, { method: "PUT", body: JSON.stringify(body) }),
     listCommands: (id: number) => request<DeviceCommandRow[]>(`/attendance-devices/${id}/commands`),
+    // Plain request(), never queued offline: a late unlock would open the door to anyone.
+    unlock: (id: number) =>
+      request<{ ok: boolean; commandId: number }>(`/attendance-devices/${id}/unlock`, { method: "POST" }),
     retryFailedCommands: (id: number) =>
       request<{ ok: boolean; retried: number }>(`/attendance-devices/${id}/commands/retry`, { method: "POST" }),
     getLatestScan: (id: number) =>

@@ -85,6 +85,11 @@ function extractDeviceId(req) {
   return (req.query.SN || req.query.sn || "").toString().trim();
 }
 
+// Many machines never send a Comm Key, only their serial number. A registered
+// Push/ADMS device whose id looks like a real serial number is then accepted on
+// the serial alone; a short or hand-made id ("main-gate-01") still needs the key.
+const SERIAL_RE = /^(?=.*\d)[A-Za-z0-9]{8,32}$/;
+
 // Every possible spelling/location a device's configured "Comm Key" might
 // arrive in — see the file header's "UNVERIFIED" note. Checked in order,
 // first non-empty value wins.
@@ -114,7 +119,8 @@ async function authenticateIngestRequest(req) {
   if (!SAFE_SCHEMA_NAME.test(entry.schema_name || "")) return null;
 
   const commKey = extractCommKey(req);
-  if (!commKey || commKey !== entry.secret_or_comm_key) return null;
+  const serialOnly = !commKey && entry.protocol === "push_adms" && SERIAL_RE.test(entry.device_id);
+  if (!serialOnly && commKey !== entry.secret_or_comm_key) return null;
 
   const institution = await registryDb.getInstitutionById(entry.institution_id);
   if (!institution || !registryDb.isAccessAllowed(institution)) return null;

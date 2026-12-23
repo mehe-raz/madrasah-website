@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.madrasah.erp",
+      "sha256_cert_fingerprints": [
+        "82:7E:BC:D9:E0:6B:8B:89:03:08:CB:08:FD:A9:2D:95:E5:64:32:85:53:C7:08:4A:B0:33:6A:0F:EA:36:FF:C8"
+      ]
+    }
+  }
+]

@@ -1127,6 +1127,13 @@ export const en = {
     retryConfirm: "Failed commands will be resent according to the current state. Continue?",
     retryDone: "{count} command(s) queued to be sent again.",
     retryError: "Could not resend.",
+    unlockDoor: "Open door",
+    unlockConfirm: "Open the door at \"{name}\" now?",
+    unlockWaiting: "Sending to the machine, please wait a few seconds...",
+    unlockDone: "The machine accepted the unlock command.",
+    unlockFailed: "The door could not be opened.",
+    unlockNoAnswer: "The machine did not answer. Check the door yourself.",
+    cmdTypeDoorUnlock: "Door unlock",
     cmdTypeUserGroup: "Person's group change (leave pass)",
     cmdTypeGroupTimezone: "Gate open/close (student group time)",
     cmdStatusPending: "Waiting",
@@ -1172,7 +1179,7 @@ export const en = {
     // protocol-specific connect instructions inside the secret modal.
     connectTitle: "How to connect",
     connectPushAdmsNote:
-      "In the device's own menu, enter the address below in the Server/IP field, the port below in the Port field, and the secret key above in the Comm Key field. The device's own \"Device ID\"/\"Serial Number\" setting must match the device ID above exactly. No program needs to be installed. Some cheaper models may not support HTTPS — contact us if it doesn't work.",
+      "In the device's own menu, enter the address below in the Server/IP field, the port below in the Port field, and turn on HTTPS and Domain Name. If there is a Comm Key field, enter the secret key above; if not, it is not needed. The device ID above must be exactly the machine's Serial Number (SN); keep that number private. No program needs to be installed. Some cheaper models may not support HTTPS — contact us if it doesn't work.",
     connectServerLabel: "Server address (Domain)",
     connectPortLabel: "Port",
     connectKeyReaderNote:

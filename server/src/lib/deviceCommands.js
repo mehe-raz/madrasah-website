@@ -10,12 +10,15 @@
 // Must be called inside a tenant context (db.*() is tenant-routed).
 
 const db = require("../db");
-const { toDeviceCommand, formatCommandLine } = require("./zktecoCommands");
+const { TYPES, toDeviceCommand, formatCommandLine } = require("./zktecoCommands");
 const { connectionState, readSeenMap } = require("./deviceStatus");
 
 const MAX_ATTEMPTS = 3;
 const RESEND_AFTER_MS = 2 * 60 * 1000;
 const BATCH_SIZE = 5;
+// An unlock is only valid while someone is standing there: one the machine did
+// not pick up in time is dropped, and one already sent is never sent again.
+const UNLOCK_TTL_MS = 45 * 1000;
 
 // Adds one command per active device. `supersede` = { field } removes older
 // still-PENDING commands of the same type whose payload[field] is equal (so
@@ -48,6 +51,20 @@ async function enqueueForActiveDevices({ type, payload, supersede }) {
   return devices.length;
 }
 
+// "Open the door now" for one device. Returns the command id.
+async function enqueueDoorUnlock(deviceId, now = Date.now()) {
+  await db.run(`DELETE FROM device_commands WHERE "deviceId" = $1 AND status = 'pending' AND type = $2`, [
+    deviceId,
+    TYPES.DOOR_UNLOCK,
+  ]);
+  const row = await db.get(
+    `INSERT INTO device_commands ("deviceId", type, payload, status, attempts, "createdAt")
+     VALUES ($1, $2, '{}', 'pending', 0, $3) RETURNING id`,
+    [deviceId, TYPES.DOOR_UNLOCK, new Date(now).toISOString()]
+  );
+  return row.id;
+}
+
 // Called when the device polls. Returns the reply lines ("C:id:command") for
 // the next batch and marks them 'sent'. Commands that cannot be translated
 // are failed immediately (they would never succeed).
@@ -57,8 +74,13 @@ async function claimForDevice(deviceId, now = Date.now()) {
 
   await db.run(
     `UPDATE device_commands SET status = 'failed', "doneAt" = $1, error = 'মেশিন সাড়া দেয়নি'
-      WHERE "deviceId" = $2 AND status = 'sent' AND "sentAt" <= $3 AND attempts >= $4`,
-    [nowIso, deviceId, staleBefore, MAX_ATTEMPTS]
+      WHERE "deviceId" = $2 AND status = 'sent' AND "sentAt" <= $3 AND (attempts >= $4 OR type = $5)`,
+    [nowIso, deviceId, staleBefore, MAX_ATTEMPTS, TYPES.DOOR_UNLOCK]
+  );
+  await db.run(
+    `UPDATE device_commands SET status = 'failed', "doneAt" = $1, error = 'সময়মতো মেশিনে পৌঁছায়নি, দরজা খোলা হয়নি'
+      WHERE "deviceId" = $2 AND status = 'pending' AND type = $3 AND "createdAt" <= $4`,
+    [nowIso, deviceId, TYPES.DOOR_UNLOCK, new Date(now - UNLOCK_TTL_MS).toISOString()]
   );
 
   const rows = await db.all(
@@ -107,12 +129,16 @@ async function ackCommand({ deviceId, id, returnCode }) {
 
 // Counts for the warning on the gate screen (ভাগ ৫ shows per-device detail).
 async function machineQueueStats() {
+  // Door unlocks are one-off: they say nothing about the gate's lasting state.
   const rows = await db.all(
-    `SELECT status, COUNT(*)::int AS n FROM device_commands WHERE status IN ('pending', 'sent', 'failed') GROUP BY status`
+    `SELECT status, COUNT(*)::int AS n FROM device_commands
+      WHERE status IN ('pending', 'sent', 'failed') AND type <> $1 GROUP BY status`,
+    [TYPES.DOOR_UNLOCK]
   );
   const count = (s) => rows.find((r) => r.status === s)?.n || 0;
   const lastFailed = await db.get(
-    `SELECT type, error, "doneAt" FROM device_commands WHERE status = 'failed' ORDER BY id DESC LIMIT 1`
+    `SELECT type, error, "doneAt" FROM device_commands WHERE status = 'failed' AND type <> $1 ORDER BY id DESC LIMIT 1`,
+    [TYPES.DOOR_UNLOCK]
   );
   // ভাগ ৫ — is any machine registered, and when did one last contact us?
   const devices = await db.all("SELECT \"deviceId\" FROM attendance_devices WHERE active = true");
@@ -135,7 +161,9 @@ async function machineQueueStats() {
 module.exports = {
   MAX_ATTEMPTS,
   RESEND_AFTER_MS,
+  UNLOCK_TTL_MS,
   enqueueForActiveDevices,
+  enqueueDoorUnlock,
   claimForDevice,
   ackCommand,
   machineQueueStats,

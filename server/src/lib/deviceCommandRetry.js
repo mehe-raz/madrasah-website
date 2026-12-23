@@ -8,6 +8,7 @@
 //     sent again (forced);
 //   * failed group moves (pass, block, allow) are dropped and each person is
 //     sent the group they belong in NOW;
+//   * a failed door unlock is never repeated (nobody is waiting there now);
 //   * everything else is re-queued unchanged.
 // Returns how many commands it re-queued/replaced.
 
@@ -48,9 +49,9 @@ async function retryFailedCommands(deviceDbId, now = Date.now()) {
   const rest = await db.all(
     `UPDATE device_commands
         SET status = 'pending', attempts = 0, error = NULL, "sentAt" = NULL, "doneAt" = NULL
-      WHERE "deviceId" = $1 AND status = 'failed'
+      WHERE "deviceId" = $1 AND status = 'failed' AND type <> $2
       RETURNING id`,
-    [deviceDbId]
+    [deviceDbId, TYPES.DOOR_UNLOCK]
   );
   return count + rest.length;
 }

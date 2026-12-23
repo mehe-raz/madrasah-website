@@ -46,7 +46,15 @@ const PROTOCOL_OPTIONS: AttendanceDeviceProtocol[] = ["push_adms", "key_reader",
 // best-effort per the plan doc's section 7 caveat (unverified against real
 // ADMS hardware) — the deviceIngest.js route this describes is itself
 // explicitly documented as unverified.
-function ConnectInstructions({ protocol, onOpenGuide }: { protocol: AttendanceDeviceProtocol; onOpenGuide: () => void }) {
+function ConnectInstructions({
+  protocol,
+  serverHost,
+  onOpenGuide,
+}: {
+  protocol: AttendanceDeviceProtocol;
+  serverHost?: string | null;
+  onOpenGuide: () => void;
+}) {
   const { t } = useLanguage();
   const c = t.attendanceDevices;
 
@@ -57,7 +65,7 @@ function ConnectInstructions({ protocol, onOpenGuide }: { protocol: AttendanceDe
         <div className="device-guide__note">{c.connectPushAdmsNote}</div>
         <div className="ds-field ds-field--spaced">
           <span className="ds-label">{c.connectServerLabel}</span>
-          <ReadonlyRow value={window.location.hostname} />
+          <ReadonlyRow value={serverHost || window.location.hostname} />
         </div>
         <div className="ds-field ds-field--spaced">
           <span className="ds-label">{c.connectPortLabel}</span>
@@ -96,11 +104,13 @@ function SecretModal({
   deviceId,
   secretKey,
   protocol,
+  serverHost,
   onClose,
 }: {
   deviceId: string;
   secretKey: string;
   protocol: AttendanceDeviceProtocol;
+  serverHost?: string | null;
   onClose: () => void;
 }) {
   const { t } = useLanguage();
@@ -129,7 +139,7 @@ function SecretModal({
           <span className="ds-label">{t.attendanceDevices.secretKeyLabel}</span>
           <ReadonlyRow value={secretKey} />
         </div>
-        <ConnectInstructions protocol={protocol} onOpenGuide={() => navigate("/attendance-devices/guide")} />
+        <ConnectInstructions protocol={protocol} serverHost={serverHost} onOpenGuide={() => navigate("/attendance-devices/guide")} />
         <div className="confirm-modal__actions">
           <Button variant="outline" onClick={onClose}>
             {t.common.close}
@@ -173,9 +183,10 @@ export function AttendanceDevices() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
+  const [unlockMsg, setUnlockMsg] = useState<{ id: number; kind: "ok" | "error" | "wait"; text: string } | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [kiosk, setKiosk] = useState<{ id: number; text: string } | null>(null);
-  const [secret, setSecret] = useState<{ deviceId: string; secretKey: string; protocol: AttendanceDeviceProtocol } | null>(null);
+  const [secret, setSecret] = useState<{ deviceId: string; secretKey: string; protocol: AttendanceDeviceProtocol; serverHost?: string | null } | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -207,7 +218,7 @@ export function AttendanceDevices() {
         location: location.trim() || undefined,
         protocol,
       });
-      setSecret({ deviceId: res.deviceId, secretKey: res.secretKey, protocol });
+      setSecret({ deviceId: res.deviceId, secretKey: res.secretKey, protocol, serverHost: res.serverHost });
       setDeviceId("");
       setName("");
       setLocation("");
@@ -261,8 +272,33 @@ export function AttendanceDevices() {
     }
   };
 
+  // Queue the unlock, then follow it until the machine answers, so the message
+  // says what really happened and not just that the button was pressed.
+  const unlockDoor = async (device: AttendanceDevice) => {
+    const c = t.attendanceDevices;
+    if (!window.confirm(c.unlockConfirm.replace("{name}", device.name || device.deviceId))) return;
+    setBusyId(device.id);
+    setUnlockMsg({ id: device.id, kind: "wait", text: c.unlockWaiting });
+    try {
+      const { commandId } = await api.attendanceDevices.unlock(device.id);
+      for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const row = (await api.attendanceDevices.listCommands(device.id)).find((r) => r.id === commandId);
+        if (row?.status === "done") return setUnlockMsg({ id: device.id, kind: "ok", text: c.unlockDone });
+        if (row?.status === "failed") {
+          return setUnlockMsg({ id: device.id, kind: "error", text: `${c.unlockFailed} ${row.error ?? ""}` });
+        }
+      }
+      setUnlockMsg({ id: device.id, kind: "error", text: c.unlockNoAnswer });
+    } catch (err) {
+      setUnlockMsg({ id: device.id, kind: "error", text: err instanceof Error && err.message ? err.message : c.unlockFailed });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const cmdTypeLabel = (type: string) =>
-    type === "user_group" ? t.attendanceDevices.cmdTypeUserGroup : type === "group_timezone" ? t.attendanceDevices.cmdTypeGroupTimezone : type;
+    type === "door_unlock" ? t.attendanceDevices.cmdTypeDoorUnlock : type === "user_group" ? t.attendanceDevices.cmdTypeUserGroup : type === "group_timezone" ? t.attendanceDevices.cmdTypeGroupTimezone : type;
   const cmdStatusLabel = (status: DeviceCommandRow["status"]) =>
     ({
       pending: t.attendanceDevices.cmdStatusPending,
@@ -297,7 +333,7 @@ export function AttendanceDevices() {
     setBusyId(device.id);
     try {
       const res: AttendanceDeviceSecretResponse = await api.attendanceDevices.regenerateSecret(device.id);
-      setSecret({ deviceId: res.deviceId, secretKey: res.secretKey, protocol: device.protocol });
+      setSecret({ deviceId: res.deviceId, secretKey: res.secretKey, protocol: device.protocol, serverHost: res.serverHost });
     } finally {
       setBusyId(null);
     }
@@ -388,7 +424,20 @@ export function AttendanceDevices() {
                   {d.lastError && ` — ${t.attendanceDevices.lastErrorLabel}: ${d.lastError}`}
                 </div>
               )}
+              {unlockMsg?.id === d.id && (
+                <div
+                  className={`alert ${unlockMsg.kind === "ok" ? "alert--emerald" : unlockMsg.kind === "wait" ? "alert--amber" : "alert--rose"}`}
+                  role="status"
+                >
+                  {unlockMsg.text}
+                </div>
+              )}
               <div className="class-post__actions">
+                {canManage && d.active && d.protocol === "push_adms" && (
+                  <Button variant="emerald" solid disabled={busyId === d.id} onClick={() => unlockDoor(d)}>
+                    {t.attendanceDevices.unlockDoor}
+                  </Button>
+                )}
                 {canManage && (
                   <>
                     <Button variant="outline" onClick={() => showKioskLink(d)}>
@@ -437,6 +486,7 @@ export function AttendanceDevices() {
           deviceId={secret.deviceId}
           secretKey={secret.secretKey}
           protocol={secret.protocol}
+          serverHost={secret.serverHost}
           onClose={() => setSecret(null)}
         />
       )}

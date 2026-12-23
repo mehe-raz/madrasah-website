@@ -38,7 +38,7 @@ const GROUP = Object.freeze({ ALWAYS: 1, STUDENT: 2, BLOCKED: 3 });
 const TIMEZONE = Object.freeze({ ALWAYS: 1, STUDENT_WINDOWS: 2, NEVER: 3 });
 
 // Neutral command types stored in device_commands.type.
-const TYPES = Object.freeze({ USER_GROUP: "user_group", GROUP_TIMEZONE: "group_timezone" });
+const TYPES = Object.freeze({ USER_GROUP: "user_group", GROUP_TIMEZONE: "group_timezone", DOOR_UNLOCK: "door_unlock" });
 
 // PIN is what the machine and students.fingerprintId share (devicePunch.js
 // matches a punch on it). Restrict to a safe charset: PIN ends up inside a
@@ -105,6 +105,12 @@ function groupTimezoneCommand(payload) {
   return { ok: true, command: `DATA UPDATE GROUP GroupId=${groupNo}\tTimeZone1=${timezoneNo}\tTimeZone2=0\tTimeZone3=0` };
 }
 
+// Fire the lock relay once, for the time set on the machine. AC_UNLOCK is the
+// name used by ZKTeco's push protocol; UNVERIFIED on a real machine.
+function doorUnlockCommand() {
+  return { ok: true, command: "AC_UNLOCK" };
+}
+
 function parsePayload(raw) {
   if (raw && typeof raw === "object") return raw;
   try {
@@ -124,6 +130,8 @@ function toDeviceCommand(row) {
       return userGroupCommand(payload);
     case TYPES.GROUP_TIMEZONE:
       return groupTimezoneCommand(payload);
+    case TYPES.DOOR_UNLOCK:
+      return doorUnlockCommand();
     default:
       return fail(`অজানা নির্দেশের ধরন: ${String(row?.type ?? "")}`);
   }
