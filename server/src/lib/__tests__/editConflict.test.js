@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { findEditConflicts, conflictMessage, splitBase } from "../editConflict.js";
+import { findEditConflicts, findDeleteConflicts, conflictMessage, splitBase } from "../editConflict.js";
 
 describe("findEditConflicts", () => {
   const current = { name: "Karim", phone: "0171", fee: 500 };
@@ -49,4 +49,12 @@ describe("splitBase", () => {
     expect(splitBase({ phone: "1", _base: { phone: "0" } })).toEqual({ base: { phone: "0" }, rest: { phone: "1" } });
     expect(splitBase({ phone: "1" })).toEqual({ base: null, rest: { phone: "1" } });
   });
+});
+
+it("a delete is refused only when the entry is no longer what the person saw", () => {
+  const row = { category: "Zakat", amount: 700, date: "2026-11-05", note: "changed" };
+  const fields = ["category", "amount", "date"];
+  expect(findDeleteConflicts(row, { category: "Zakat", amount: 700, date: "2026-11-05" }, fields)).toEqual([]);
+  expect(findDeleteConflicts(row, { amount: 500, note: "old" }, fields).map((c) => [c.name, c.current, c.yours])).toEqual([["পরিমাণ", 700, 500]]);
+  expect(findDeleteConflicts(row, null, fields)).toEqual([]);
 });

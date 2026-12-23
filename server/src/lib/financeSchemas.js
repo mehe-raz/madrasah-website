@@ -32,6 +32,8 @@ const incomeUpdateSchema = z.object({
   note: z.string().trim().max(300).optional(),
   method: z.string().trim().max(40).optional(),
   date: z.string().trim().max(10).optional(),
+  // What the screen showed before the edit: see lib/editConflict.js.
+  _base: z.record(z.string(), z.unknown()).optional(),
 });
 
 const resultSubjectSchema = z.object({

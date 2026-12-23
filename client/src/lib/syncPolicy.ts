@@ -14,8 +14,9 @@ import { todayInDhaka } from "./dhakaDate.ts";
  */
 export type SyncOutcome = "synced" | "retry" | "stop" | "failed";
 
-export function classifyResponse(status: number, errorMessage = ""): SyncOutcome {
+export function classifyResponse(status: number, errorMessage = "", method = ""): SyncOutcome {
   if (status >= 200 && status < 300) return "synced";
+  if (status === 404 && method === "DELETE") return "synced"; // someone already deleted it
   if (status === 401 || status === 429) return "stop";
   if (status === 403 && /csrf/i.test(errorMessage)) return "stop";
   if (status === 408 || status >= 500) return "retry";
@@ -113,8 +114,8 @@ export function bodyToSend(path: string, body: unknown, createdAt: string): unkn
 // Offline edits of a student / staff record (offline step 4)
 // ---------------------------------------------------------------------------
 
-/** PATCH /students/:id and PATCH /staff/:id. */
-export const EDIT_PATH = /^\/(students|staff)\/(\d+)$/;
+/** One record: edited (PATCH), and for money entries also deleted (DELETE). */
+export const EDIT_PATH = /^\/(students|staff|income|expenses)\/(\d+)$/;
 
 /** Big values the server does not compare (see server/src/lib/editConflict.js). */
 const UNCHECKED_FIELDS = ["documents", "studentPhoto", "photo"];
@@ -174,7 +175,7 @@ export function mergeEditBodies(older: unknown, newer: unknown): unknown {
 /** A queued edit the server refused because someone else changed the same field. */
 export function isEditConflict(entry: { path: string; method: string; lastStatus?: number; body: unknown }): boolean {
   return (
-    (isEditRequest(entry.path, entry.method) || PARA_PATH.test(entry.path)) &&
+    (EDIT_PATH.test(entry.path) || PARA_PATH.test(entry.path)) &&
     entry.lastStatus === 409 &&
     !!(entry.body as EditBody | null)?._base
   );
@@ -233,6 +234,7 @@ export function forcedBody(path: string, method: string, body: unknown): unknown
  * with the first one's own change. null = not the same thing, keep both.
  */
 export function mergeQueued(path: string, method: string, older: unknown, newer: unknown): unknown | null {
+  if (method.toUpperCase() === "DELETE") return older;
   if (isEditRequest(path, method)) return mergeEditBodies(older, newer);
   const a = (older ?? {}) as SheetBody & EditBody;
   const b = (newer ?? {}) as SheetBody & EditBody;
@@ -247,6 +249,53 @@ export function mergeQueued(path: string, method: string, older: unknown, newer:
     rows.set(rowId(r), before ? { ...before, ...r, ...(before.base !== undefined ? { base: before.base } : {}) } : r);
   }
   return { ...b, [key]: [...rows.values()] };
+}
+
+// ---------------------------------------------------------------------------
+// Income / expense entries changed or deleted on this phone, not yet sent
+// ---------------------------------------------------------------------------
+
+/** What a delete says about the entry the person was looking at. */
+export function deleteBody(row: Record<string, unknown>): { _base: Record<string, unknown> } {
+  const seen = ["category", "cat", "amount", "date"].filter((f) => row[f] !== undefined).map((f) => [f, row[f]]);
+  return { _base: Object.fromEntries(seen) };
+}
+
+/**
+ * Deleting an entry that still has an unsent edit: the edit is pointless, and
+ * the server knows only the values from before it.
+ */
+export function deleteAfterEdit(pendingEdit: unknown, body: unknown): unknown {
+  const before = (pendingEdit as EditBody | null)?._base ?? {};
+  const seen = (body as EditBody | null)?._base ?? {};
+  return { _base: Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, k in before ? before[k] : v])) };
+}
+
+export interface QueuedChange {
+  deleted: boolean;
+  fields: Record<string, unknown>;
+  failed: boolean;
+}
+
+/** Per entry id, what is waiting on this phone for one book ("income" / "expenses"). */
+export function queuedChanges(
+  book: string,
+  entries: { path: string; method: string; body: unknown; status: string; createdAt: string }[]
+): Map<number, QueuedChange> {
+  const out = new Map<number, QueuedChange>();
+  for (const e of sortOldestFirst(entries)) {
+    const m = EDIT_PATH.exec(e.path);
+    if (!m || m[1] !== book) continue;
+    const { _base: _ignored, ...fields } = (e.body ?? {}) as EditBody;
+    void _ignored;
+    const before = out.get(Number(m[2]));
+    out.set(Number(m[2]), {
+      deleted: e.method === "DELETE" || !!before?.deleted,
+      fields: { ...before?.fields, ...fields },
+      failed: e.status === "failed" || !!before?.failed,
+    });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

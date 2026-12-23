@@ -5162,6 +5162,10 @@ img {
 }
 
 /* দুবার বা আলাদা দেওয়া তথ্যের প্রশ্ন (components/ChoiceDialog.tsx) */
+.row-actions { display: flex; gap: 6px; }
+.expense-edit-date { display: block; margin-bottom: 12px; font-size: 12px; color: var(--text); }
+.expense-edit-date input { display: block; margin-top: 4px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+
 .choice-dialog { max-width: 460px; }
 @media (max-width: 768px) {
   /* The full-screen phone modal is for long forms; this is one question. */

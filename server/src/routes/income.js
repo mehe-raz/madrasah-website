@@ -5,7 +5,8 @@ const { createDeleteRequest, isApprovalRole } = require("../lib/deleteRequests")
 const { requirePermission } = require("../middleware/rbac");
 const { requirePlanFeature } = require("../middleware/planGate");
 const { nextReceipt } = require("../lib/receiptCounter");
-const { recordAudit } = require("../lib/auditLog");
+const { recordAudit, lastActorName } = require("../lib/auditLog");
+const { findEditConflicts, findDeleteConflicts, conflictMessage, splitBase } = require("../lib/editConflict");
 const { deleteToBin } = require("../lib/recycleBin");
 const { validate } = require("../middleware/validate");
 const { isOverpayment, overpaymentMessage, httpError } = require("../lib/paymentLogic");
@@ -59,7 +60,7 @@ function clampInt(value, fallback, min, max) {
 }
 
 function parseListOptions(query) {
-  const limit = clampInt(query.limit, 25, 1, 100);
+  const limit = clampInt(query.limit, 25, 1, 500);
   const page = clampInt(query.page, 1, 1, 100000);
   const paginate = query.paginate === "1" || query.paginate === "true" || query.page != null || query.limit != null;
   return { limit, page, paginate };
@@ -213,12 +214,19 @@ router.post("/", validate(incomeCreateSchema), idempotent(async (req, res) => {
   res.status(201).json(row);
 }));
 
-router.patch("/:id", validate(incomeUpdateSchema), async (req, res) => {
+const GONE = "এই এন্ট্রিটি আর নেই, কেউ আগেই মুছে ফেলেছেন।";
+
+router.patch("/:id", validate(incomeUpdateSchema), idempotent(async (req, res) => {
   const id = Number(req.params.id);
   const existing = await db.get("SELECT * FROM income WHERE id = $1", [id]);
-  if (!existing) return res.status(404).json({ error: "Not found" });
+  if (!existing) return res.status(404).json({ error: GONE });
 
-  const { category, amount, note, method, date } = req.body;
+  const { base, rest: changes } = splitBase(req.body);
+  const conflicts = findEditConflicts(existing, changes, base);
+  if (conflicts.length) {
+    return res.status(409).json({ error: conflictMessage(conflicts), conflicts, by: await lastActorName("income", id) });
+  }
+  const { category, amount, note, method, date } = changes;
   const CATEGORIES = await getIncomeCategories();
   if (category && !CATEGORIES.includes(category)) {
     return res.status(400).json({ error: "Invalid category" });
@@ -246,6 +254,13 @@ router.patch("/:id", validate(incomeUpdateSchema), async (req, res) => {
       if (existing.studentId) {
         const stu = await tx.get("SELECT due FROM students WHERE id = $1 FOR UPDATE", [existing.studentId]);
         currentDue = Number(stu?.due || 0);
+      }
+
+      // Everything here was worked out from `existing`. If someone changed or
+      // deleted the entry in between, start over (the outbox retries a 503).
+      const now = await tx.get("SELECT category, amount FROM income WHERE id = $1 FOR UPDATE", [id]);
+      if (!now || now.category !== existing.category || Number(now.amount) !== Number(existing.amount)) {
+        throw httpError(503, "Service temporarily unavailable");
       }
 
       // Keep the linked student's due balance correct: undo the old effect on
@@ -308,12 +323,17 @@ router.patch("/:id", validate(incomeUpdateSchema), async (req, res) => {
     details: { before: { category: existing.category, amount: existing.amount }, after: { category: updated.category, amount: updated.amount } },
   });
   res.json(updated);
-});
+}));
 
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", idempotent(async (req, res) => {
   const id = Number(req.params.id);
   const existing = await db.get("SELECT * FROM income WHERE id = $1", [id]);
-  if (!existing) return res.status(404).json({ error: "Not found" });
+  if (!existing) return res.status(404).json({ error: GONE });
+
+  const conflicts = findDeleteConflicts(existing, splitBase(req.body).base, ["category", "amount", "date"]);
+  if (conflicts.length) {
+    return res.status(409).json({ error: conflictMessage(conflicts), conflicts, by: await lastActorName("income", id) });
+  }
 
   if (!isApprovalRole(req.user?.role)) {
     const request = await createDeleteRequest({
@@ -334,7 +354,7 @@ router.delete("/:id", async (req, res) => {
   // The same transaction (income + mirrored payment + student due) now also
   // snapshots everything into the recycle bin — see lib/recycleBin.js.
   const result = await deleteToBin("income", id, req.user);
-  if (!result.deleted) return res.status(404).json({ error: "Not found" });
+  if (!result.deleted) return res.status(404).json({ error: GONE });
   await recordAudit({
     action: "income.deleted",
     actor: req.user,
@@ -343,6 +363,6 @@ router.delete("/:id", async (req, res) => {
     label: `Deleted income: ${existing.receipt} — ${existing.category}, ৳${existing.amount}`,
   });
   res.json({ ok: true });
-});
+}));
 
 module.exports = router;

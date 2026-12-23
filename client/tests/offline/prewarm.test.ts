@@ -36,6 +36,9 @@ function recordingApi(opts: { children?: { id: number }[]; failOn?: string } = {
     getIncomePage: rec("getIncomePage"),
     getExpensesSummary: rec("getExpensesSummary"),
     getExpensesPage: rec("getExpensesPage"),
+    getCallLog: rec("getCallLog"),
+    getReportAttendance: rec("getReportAttendance"),
+    getReportLateArrivals: rec("getReportLateArrivals"),
     guardian: {
       getChildren: rec("g.getChildren", opts.children ?? [{ id: 5 }, { id: 9 }]),
       getDashboard: rec("g.getDashboard"),
@@ -68,9 +71,18 @@ test("a user with every permission pre-loads exactly the lists the screens ask f
     "getHifzStudents()",
     "getResultClasses()",
     "getDashboard()",
+    'getIncomePage({"page":1,"limit":500})',
+    'getExpensesPage({"page":1,"limit":500})',
+    'getCallLog("2026-12")',
+    'getReportAttendance("2026-12-01","2026-12-31")',
+    'getReportLateArrivals("2026-12-01","2026-12-31","student")',
+    'getReportLateArrivals("2026-12-01","2026-12-31","staff")',
+    'getReportAttendance("2026-11-01","2026-11-30")',
+    'getReportLateArrivals("2026-11-01","2026-11-30","student")',
+    'getReportLateArrivals("2026-11-01","2026-11-30","staff")',
     'getResultStudents("one")',
   ]);
-  assert.deepEqual(r, { done: 13, failed: 0, stopped: null });
+  assert.deepEqual(r, { done: 22, failed: 0, stopped: null });
 });
 
 test("only what the role may open is requested (no wasted 403s)", () => {
@@ -79,8 +91,8 @@ test("only what the role may open is requested (no wasted 403s)", () => {
   assert.deepEqual(ids([]), []);
   assert.deepEqual(ids(["attendance"]), ["attendance-today"]);
   assert.deepEqual(ids(["attendance", "students"]), ["attendance-today", "student-roster-1", "classes"]);
-  assert.deepEqual(ids(["income"]), ["income-categories", "income-summary", "income-page-1", "classes"]);
-  assert.deepEqual(ids(["expenses"]), ["expenses-summary", "expenses-page-1"]);
+  assert.deepEqual(ids(["income"]), ["income-categories", "income-summary", "income-page-1", "classes", "income-book-1"]);
+  assert.deepEqual(ids(["expenses"]), ["expenses-summary", "expenses-page-1", "expenses-book-1"]);
 });
 
 test("a guardian gets the portal screens plus attendance and results for EVERY child", async () => {
@@ -112,7 +124,7 @@ test("a refused request (403 for a plan or role) is skipped and the rest still l
   const { api, calls } = recordingApi({ failOn: "getHifzStudents" });
   const r = await runPrewarm(buildStaffTasks(api, () => true, "2026-12-14"), online);
   assert.equal(r.failed, 1);
-  assert.equal(r.done, 12);
+  assert.equal(r.done, 21);
   assert.equal(r.stopped, null);
   assert.ok(calls.indexOf("getDashboard()") > calls.indexOf("getHifzStudents()"), "tasks after the failed one still ran");
 });

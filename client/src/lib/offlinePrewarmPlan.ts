@@ -11,11 +11,12 @@
  * Everything is loaded through the normal api functions, so the answers land in
  * the normal offline cache (offlineCache.ts) under exactly the key the screens use.
  *
- * What is NOT here on purpose: photos/documents, history lists, reports, other
- * months, filtered variants — large, rarely needed offline, and visiting the
- * screen once online caches them anyway.
+ * Older months: the whole income/expense book (bookTask) and the attendance
+ * reports of the last 12 months (reportTasks); offlineLedger.ts answers any
+ * page, filter or date range from those. Photos/documents are never pre-loaded.
  */
 import { ROSTER_PAGE_SIZE } from "./offlineFallback.ts";
+import { BOOK_PAGE_SIZE, bookPages, monthBounds, shiftMonth, type Book } from "./offlineLedger.ts";
 import type { Permission } from "./permissions";
 
 /** Returns follow-up tasks (e.g. one per child) or nothing. */
@@ -39,6 +40,9 @@ export interface PrewarmApi {
   getIncomePage(p?: { page?: number; limit?: number }): Promise<unknown>;
   getExpensesSummary(): Promise<unknown>;
   getExpensesPage(p?: { page?: number; limit?: number }): Promise<unknown>;
+  getCallLog(month: string): Promise<unknown>;
+  getReportAttendance(from: string, to: string): Promise<unknown>;
+  getReportLateArrivals(from: string, to: string, type: "student" | "staff"): Promise<unknown>;
   guardian: {
     getChildren(): Promise<{ id: number }[]>;
     getDashboard(): Promise<unknown>;
@@ -73,6 +77,43 @@ export function rosterTask(api: Pick<PrewarmApi, "getStudentsBasic">, page = 1):
     },
   };
 }
+
+/** Every income (or expense) entry, page by page. */
+export function bookTask(api: Pick<PrewarmApi, "getIncomePage" | "getExpensesPage">, book: Book, page = 1): PrewarmTask {
+  return {
+    id: `${book}-book-${page}`,
+    run: async () => {
+      const ask = { page, limit: BOOK_PAGE_SIZE };
+      const r = await (book === "income" ? api.getIncomePage(ask) : api.getExpensesPage(ask));
+      if (page > 1) return;
+      const pages = bookPages(r as { total?: number; limit?: number } | undefined);
+      return Array.from({ length: Math.max(0, pages - 1) }, (_, i) => bookTask(api, book, i + 2));
+    },
+  };
+}
+
+/** Attendance reports, one month each: `first` months back … `last` months back (0 = this month). */
+export function reportTasks(
+  api: PrewarmApi,
+  can: (permission: Permission) => boolean,
+  today: string,
+  first: number,
+  last: number
+): PrewarmTask[] {
+  if (!can("reports")) return [];
+  const tasks: PrewarmTask[] = [];
+  for (let back = first; back <= last; back += 1) {
+    const { from, to } = monthBounds(shiftMonth(today.slice(0, 7), -back));
+    tasks.push(task(`report-attendance-${from}`, () => api.getReportAttendance(from, to)));
+    tasks.push(task(`report-late-students-${from}`, () => api.getReportLateArrivals(from, to, "student")));
+    if (can("staffAttendance")) tasks.push(task(`report-late-staff-${from}`, () => api.getReportLateArrivals(from, to, "staff")));
+  }
+  return tasks;
+}
+
+/** Months that hardly change any more: fetched once a week. */
+export const OLD_MONTHS = { first: 2, last: 11 };
+export const OLD_MONTHS_GAP_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Staff phone. Only what the user's role may open (the server would refuse the
@@ -121,6 +162,11 @@ export function buildStaffTasks(api: PrewarmApi, can: (permission: Permission) =
   if (can("dashboard")) {
     tasks.push(task("dashboard", () => api.getDashboard()));
   }
+  // Last, because they are the biggest: older money entries and reports.
+  if (can("income")) tasks.push(bookTask(api, "income"));
+  if (can("expenses")) tasks.push(bookTask(api, "expenses"));
+  if (can("reports") && can("students")) tasks.push(task("call-log", () => api.getCallLog(today.slice(0, 7))));
+  tasks.push(...reportTasks(api, can, today, 0, OLD_MONTHS.first - 1));
   return tasks;
 }
 

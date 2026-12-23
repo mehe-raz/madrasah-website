@@ -9,10 +9,22 @@ import { canPrecacheNow, groupForOwner } from "./offlinePrecache";
 import { getOfflineOwner } from "./offlineSession";
 import { canAccess } from "./permissions";
 import { DATA_CHANGED_EVENT } from "./offlineFallback";
-import { buildGuardianTasks, buildStaffTasks, rosterTask, runPrewarm, shouldRunPrewarm } from "./offlinePrewarmPlan";
+import type { Book } from "./offlineLedger";
+import {
+  OLD_MONTHS,
+  OLD_MONTHS_GAP_MS,
+  bookTask,
+  buildGuardianTasks,
+  buildStaffTasks,
+  reportTasks,
+  rosterTask,
+  runPrewarm,
+  shouldRunPrewarm,
+} from "./offlinePrewarmPlan";
 
 const START_DELAY_MS = 8000; // after the page's own loads and the page-file download have started
 const STAMP_PREFIX = "madrasah:prewarm:";
+const OLD_MONTHS_STAMP = "old-months:"; // + ownerKey, after STAMP_PREFIX
 
 let running = false;
 
@@ -41,6 +53,10 @@ async function start(ownerKey: string, role: string | undefined): Promise<void> 
   if (!shouldRunPrewarm(readStamp(ownerKey), Date.now())) return;
 
   const group = groupForOwner(ownerKey);
+  const opts = {
+    isOwnerStillActive: () => getOfflineOwner() === ownerKey,
+    isOnline: () => navigator.onLine,
+  };
   const tasks =
     group === "guardian"
       ? buildGuardianTasks(api, currentMonthInDhaka())
@@ -51,12 +67,15 @@ async function start(ownerKey: string, role: string | undefined): Promise<void> 
 
   running = true;
   try {
-    const result = await runPrewarm(tasks, {
-      isOwnerStillActive: () => getOfflineOwner() === ownerKey,
-      isOnline: () => navigator.onLine,
-    });
+    const result = await runPrewarm(tasks, opts);
     // Only a run that wasn't cut short counts; an interrupted one is retried next start.
-    if (result.stopped === null) writeStamp(ownerKey, Date.now());
+    if (result.stopped !== null) return;
+    writeStamp(ownerKey, Date.now());
+
+    const oldKey = OLD_MONTHS_STAMP + ownerKey;
+    if (group !== "staff" || !role || !shouldRunPrewarm(readStamp(oldKey), Date.now(), OLD_MONTHS_GAP_MS)) return;
+    const old = reportTasks(api, (p) => canAccess(role, p), todayInDhaka(), OLD_MONTHS.first, OLD_MONTHS.last);
+    if ((await runPrewarm(old, opts)).stopped === null) writeStamp(oldKey, Date.now());
   } finally {
     running = false;
   }
@@ -78,9 +97,31 @@ function refreshRosterSoon(): void {
   }, 5000);
 }
 
+// After a money entry changed, the saved book is fetched again once things are
+// quiet: it is bigger than one page, so not after every single entry.
+const bookTimers: Partial<Record<Book, number>> = {};
+function refreshBookSoon(book: Book): void {
+  const owner = refreshOwner;
+  if (!owner?.role || !canAccess(owner.role, book)) return;
+  window.clearTimeout(bookTimers[book]);
+  bookTimers[book] = window.setTimeout(() => {
+    void runPrewarm([bookTask(api, book)], {
+      isOwnerStillActive: () => getOfflineOwner() === owner.key,
+      isOnline: () => navigator.onLine,
+    });
+  }, 30_000);
+}
+
+function onDataChanged(event: Event): void {
+  const path = String((event as CustomEvent<string>).detail ?? "");
+  if (path.startsWith("/expenses")) return refreshBookSoon("expenses");
+  refreshRosterSoon();
+  if (!path.startsWith("/students")) refreshBookSoon("income");
+}
+
 export function requestPrewarm(ownerKey: string, role?: string): void {
   if (!import.meta.env.PROD) return; // no pre-download while developing
-  if (!refreshOwner) window.addEventListener(DATA_CHANGED_EVENT, refreshRosterSoon);
+  if (!refreshOwner) window.addEventListener(DATA_CHANGED_EVENT, onDataChanged);
   refreshOwner = { key: ownerKey, role };
   window.setTimeout(() => void start(ownerKey, role).catch(() => {}), START_DELAY_MS);
 }

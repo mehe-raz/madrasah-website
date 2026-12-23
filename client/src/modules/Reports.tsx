@@ -4,6 +4,7 @@ import { ReportDateFilter } from "../components/ReportDateFilter";
 import { defaultReportRange, type ReportRange } from "../lib/reportRange";
 import type { ReportKind } from "../lib/exportReports";
 import { ReportRangeRequiredError } from "../lib/exportReports";
+import { NetworkError } from "../lib/api";
 import { PopupBlockedError } from "../lib/printReport";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/AppSettingsContext";
@@ -96,6 +97,8 @@ export function Reports() {
         setError(t.reports.popupBlocked);
       } else if (err instanceof Error && (err.message === "Access denied" || err.message === "UNAUTHORIZED")) {
         setError(t.reports.permissionDenied);
+      } else if (err instanceof NetworkError) {
+        setError(t.reports.notOnPhone);
       } else {
         setError(t.reports.genericFailed);
       }

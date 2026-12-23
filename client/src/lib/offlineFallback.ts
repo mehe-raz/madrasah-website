@@ -5,6 +5,7 @@
  * Pure (no IndexedDB, no network): tests/offline/offlineFallback.test.ts.
  */
 import type { Student } from "../types";
+import { isBookPath } from "./offlineLedger.ts";
 
 /** The full student list is kept as pages of this size (server maximum is 200). */
 export const ROSTER_PAGE_SIZE = 200;
@@ -12,10 +13,12 @@ export const ROSTER_PAGE_SIZE = 200;
 export const rosterPath = (page: number) => `/students?page=${page}&limit=${ROSTER_PAGE_SIZE}`;
 const ROSTER_PATH = new RegExp(`^/students\\?page=\\d+&limit=${ROSTER_PAGE_SIZE}$`);
 
-/** Tells offlinePrewarm.ts that students or dues changed, so the saved list is refreshed. */
+/** Students, dues or money entries changed (detail = the path): saved lists get refreshed, open lists reload. */
 export const DATA_CHANGED_EVENT = "madrasah:students-changed";
 export function noteDataChanged(path: string): void {
-  if (/^\/(students|payments|income)(\/|\?|$)/.test(path)) window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+  if (/^\/(students|payments|income|expenses)(\/|\?|$)/.test(path)) {
+    window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT, { detail: path }));
+  }
 }
 
 /** Lists the phone must never drop because of age or count: without them the app is useless offline. */
@@ -25,7 +28,7 @@ const ESSENTIAL = new Set([
   "/expenses/summary", "/expenses?page=1&limit=25", "/hifz", "/results/classes",
 ]);
 export const isEssential = (path: string) =>
-  ESSENTIAL.has(path) || ROSTER_PATH.test(path) || path.startsWith("/results/students?");
+  ESSENTIAL.has(path) || ROSTER_PATH.test(path) || isBookPath(path) || path.startsWith("/results/students?");
 
 export function needsRoster(path: string): boolean {
   return /^\/students(\?|$)/.test(path) || /^\/students\/\d+$/.test(path);

@@ -22,6 +22,20 @@ import {
   rosterPath,
 } from "./offlineFallback";
 import { todayInDhaka } from "./dhakaDate";
+import {
+  answerFromBook,
+  bookFor,
+  bookPages,
+  bookPath,
+  fillSheet,
+  isBookPath,
+  joinBook,
+  joinReports,
+  pastSheetRequest,
+  reportRequest,
+  type Book,
+  type SavedBook,
+} from "./offlineLedger";
 import { getStorageStatus } from "./storagePersistence";
 import type { Student } from "../types";
 
@@ -146,6 +160,40 @@ async function readRoster(): Promise<{ students: Student[]; cachedAt: string } |
   return { students: [...byId.values()], cachedAt };
 }
 
+/** The whole income / expense book saved by offlinePrewarmPlan's bookTask, or nothing. */
+async function readBook(book: Book): Promise<{ book: SavedBook; cachedAt: string } | undefined> {
+  const db = await getDb();
+  const first = await db.get("get-cache", bookPath(book, 1));
+  if (!first) return undefined;
+  const pages = [first];
+  const count = bookPages(first.value as { total?: number; limit?: number });
+  for (let page = 2; page <= count; page += 1) {
+    const entry = await db.get("get-cache", bookPath(book, page));
+    if (!entry) return undefined; // an interrupted download
+    pages.push(entry);
+  }
+  const joined = joinBook(pages.map((p) => p.value as Parameters<typeof joinBook>[0][number]));
+  return joined && { book: joined, cachedAt: pages.map((p) => p.cachedAt).sort()[0] };
+}
+
+/** A report for any dates, or a past day's sheet, from the saved monthly reports. */
+async function answerFromMonths(path: string): Promise<CachedResponse<unknown> | undefined> {
+  const db = await getDb();
+  const today = todayInDhaka();
+  const report = reportRequest(path, today);
+  if (report) {
+    const months = await Promise.all(report.paths.map((p) => db.get("get-cache", p)));
+    if (months.some((m) => !m)) return undefined;
+    return { value: joinReports(report, months.map((m) => m!.value)), cachedAt: months.map((m) => m!.cachedAt).sort()[0] };
+  }
+  const past = pastSheetRequest(path, today);
+  const month = past && (await db.get("get-cache", past.report));
+  if (!past || !month || todayInDhaka(new Date(month.cachedAt)) <= past.date) return undefined;
+  const source = pickSheetSource((await db.getAllKeys("get-cache")) as string[], past);
+  const names = source ? await db.get("get-cache", source) : undefined;
+  return names && { value: fillSheet(blankSheet(names.value, past), month.value), cachedAt: month.cachedAt };
+}
+
 /** The saved answer for this request, or one built from the saved lists (offlineFallback.ts). */
 export async function getCachedGetResponse<T>(path: string): Promise<CachedResponse<T> | undefined> {
   const db = await getDb();
@@ -158,7 +206,18 @@ export async function getCachedGetResponse<T>(path: string): Promise<CachedRespo
       if (value !== undefined) return { value: value as T, cachedAt: roster.cachedAt };
     }
   }
+  const book = isBookPath(path) ? null : bookFor(path);
+  if (book) {
+    const saved = await readBook(book);
+    if (saved && (!entry || saved.cachedAt > entry.cachedAt)) {
+      const value = answerFromBook(path, saved.book);
+      if (value !== undefined) return { value: value as T, cachedAt: saved.cachedAt };
+    }
+  }
   if (entry) return { value: entry.value as T, cachedAt: entry.cachedAt };
+
+  const older = await answerFromMonths(path);
+  if (older) return older as CachedResponse<T>;
 
   const sheet = blankSheetRequest(path, todayInDhaka());
   if (sheet) {

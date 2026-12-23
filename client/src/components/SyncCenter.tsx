@@ -79,6 +79,18 @@ export function SyncCenter({ onClose }: { onClose: () => void }) {
     if (e.path === "/assignments") return `${t.syncCenter.classPost}: ${b.title ?? ""} ${b.class ?? ""}`;
     const edit = EDIT_PATH.exec(e.path);
     if (edit) {
+      if (edit[1] === "income" || edit[1] === "expenses") {
+        const gone = e.method === "DELETE";
+        const income = edit[1] === "income";
+        const label = income
+          ? gone ? t.syncCenter.incomeDelete : t.syncCenter.incomeEdit
+          : gone ? t.syncCenter.expenseDelete : t.syncCenter.expenseEdit;
+        // Old values first, so it is clear which entry this is.
+        const { _base: was = {}, ...now } = b as Record<string, unknown> & { _base?: Record<string, unknown> };
+        const show = (o: Record<string, unknown>) =>
+          Object.entries(o).map(([k, v]) => (k === "amount" ? `৳${v}` : String(v || "—"))).join(", ");
+        return `${label}: #${edit[2]} ${show(was)}${gone ? "" : ` → ${show(now)}`}`;
+      }
       const label = edit[1] === "students" ? t.syncCenter.studentEdit : t.syncCenter.staffEdit;
       const fields = Object.keys(b).filter((k) => k !== "_base").join(", ");
       return `${label}: ${b.name ?? `#${edit[2]}`} (${fields})`;

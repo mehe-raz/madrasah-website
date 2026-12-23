@@ -26,6 +26,7 @@ const FIELD_NAMES = {
   presentAddress: "বর্তমান ঠিকানা", permanentAddress: "স্থায়ী ঠিকানা", district: "জেলা", upazila: "উপজেলা", postOffice: "ডাকঘর", village: "গ্রাম",
   previousInstitution: "আগের প্রতিষ্ঠান", previousClass: "আগের শ্রেণি", fee: "মাসিক বেতন", due: "বকেয়া", discount: "ছাড়", para: "পারা", phone: "মোবাইল",
   designation: "পদ", joiningDate: "যোগদানের তারিখ", note: "নোট", userId: "লগইন অ্যাকাউন্ট", shiftId: "শিফট",
+  category: "ক্যাটাগরি", cat: "ক্যাটাগরি", amount: "পরিমাণ", date: "তারিখ", method: "মাধ্যম",
 };
 
 function norm(value) {
@@ -46,6 +47,12 @@ function findEditConflicts(current, changes, base) {
   return conflicts;
 }
 
+/** A delete carries what the person saw of these fields; if one is different now, ask first. */
+function findDeleteConflicts(current, base, fields) {
+  const seen = Object.fromEntries(fields.filter((f) => base && base[f] !== undefined).map((f) => [f, base[f]]));
+  return findEditConflicts(current, seen, seen);
+}
+
 function conflictMessage(conflicts) {
   return `অন্য কেউ আগেই এই তথ্য বদলেছেন: ${conflicts.map((c) => c.name || c.field).join(", ")}। আপনার বদল প্রয়োগ হয়নি।`;
 }
@@ -56,4 +63,4 @@ function splitBase(body) {
   return { base: _base && typeof _base === "object" ? _base : null, rest };
 }
 
-module.exports = { findEditConflicts, conflictMessage, splitBase, UNCHECKED_FIELDS };
+module.exports = { findEditConflicts, findDeleteConflicts, conflictMessage, splitBase, UNCHECKED_FIELDS };

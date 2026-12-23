@@ -14,6 +14,9 @@ import { ConflictError, api } from "../lib/api";
 import { classTreeLeafLabel } from "../lib/classTree";
 import { todayInDhaka } from "../lib/dhakaDate";
 import { fmt } from "../lib/fmt";
+import { describeMismatch } from "../lib/syncPolicy";
+import { useQueuedChanges } from "../hooks/useQueuedChanges";
+import { QueuedBadge } from "../components/QueuedBadge";
 import { getOutboxEntriesFor } from "../lib/offlineDb";
 import { C } from "../theme/colors";
 import type { IncomeEntry, Payment, Student } from "../types";
@@ -138,6 +141,9 @@ export function Income() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load is a plain (non-memoized) function redefined every render; only page/filterCat should trigger a refetch, not every render
   }, [page, filterCat]);
+
+  const { changes, withChanges, refresh } = useQueuedChanges("income", () => void load());
+  const rows = entries.map(withChanges);
 
   const totalIncome = summaryTotal;
   const byCategory = summaryByCategory.length ? summaryByCategory : categories.map((cat) => ({
@@ -267,26 +273,62 @@ export function Income() {
     }
   };
 
-  const handleUpdate = async () => {
-    if (!editRow) return;
-    await api.updateIncome(editRow.id, {
-      category: editRow.category,
-      amount: editRow.amount,
-      note: editRow.note,
-      method: editRow.method,
-      date: editRow.date,
-    });
-    setEditRow(null);
-    load();
+  // null = someone else changed the entry, and theirs stays.
+  const orAsk = async <T,>(send: (keepMine: boolean) => Promise<T>): Promise<T | null> => {
+    try {
+      return await send(false);
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
+      const mine = await ask({
+        title: t.duplicates.differTitle,
+        message: [t.duplicates.editDiffer, e.by && t.duplicates.by.replace("{name}", e.by)].filter(Boolean).join(" "),
+        lines: e.mismatches.map((m) => describeMismatch(m, t.duplicates)),
+        yes: t.duplicates.keepMine,
+        no: t.duplicates.keepTheirs,
+      });
+      return mine ? send(true) : null;
+    }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm(t.income.deleteConfirm)) return;
-    const res = await api.deleteIncome(id);
-    if (res.pendingApproval) {
-      alert("Delete request sent for Admin approval.");
+  const handleUpdate = async () => {
+    const original = editRow && entries.find((e) => e.id === editRow.id);
+    if (!editRow || !original) return;
+    if (!Number.isInteger(editRow.amount) || editRow.amount <= 0 || !editRow.date) {
+      alert(t.income.amountRequired);
+      return;
     }
-    load();
+    setSaving(true);
+    setMsg("");
+    try {
+      const { category, amount, note, method, date } = editRow;
+      const next = { category, amount, note, method, date };
+      const result = await orAsk((mine) => api.updateIncomeOrQueue(original, withChanges(original), next, mine));
+      setEditRow(null);
+      await refresh();
+      if (result?.queued) setMsg(t.offline.queuedForSync);
+      else void load();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : t.income.incomeSaveFailed);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (row: IncomeEntry) => {
+    if (!confirm(t.income.deleteConfirm)) return;
+    setMsg("");
+    try {
+      const result = await orAsk((mine) => api.deleteIncomeOrQueue(row, mine));
+      await refresh();
+      if (result?.queued) {
+        setMsg(t.offline.queuedForSync);
+        return;
+      }
+      if (result?.data?.pendingApproval) alert(t.expenses.deleteApprovalSent);
+      void load();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : t.common.requestFailed);
+    }
   };
 
   // Phase 8D fee-due-reminder: manual/on-demand SMS to every guardian whose
@@ -366,11 +408,11 @@ export function Income() {
               <SkeletonCardList count={4} lines={3} />
             ) : (
             <RecordCardList>
-              {entries.map((e) => (
+              {rows.map((e) => (
                 <RecordCard
                   key={e.id}
                   title={<Badge label={t.income.categoryNames[e.category] || e.category} color={C.emerald} />}
-                  subtitle={<span style={{ fontFamily: "monospace", color: C.teal, fontWeight: 600 }}>{e.receipt}</span>}
+                  subtitle={<span style={{ fontFamily: "monospace", color: C.teal, fontWeight: 600 }}>{e.receipt} <QueuedBadge change={changes.get(e.id)} /></span>}
                   headerRight={<div style={{ fontWeight: 700, color: C.emerald, fontSize: 15 }}>{fmt(e.amount)}</div>}
                   fields={[
                     { label: t.common.date, value: e.date },
@@ -380,8 +422,10 @@ export function Income() {
                   actions={
                     <>
                       <button type="button" onClick={() => openReceipt(e)} style={{ flex: 1, background: C.tealL, color: C.tealD, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>{t.common.receipt}</button>
+                      {!changes.get(e.id)?.deleted && <>
                       <button type="button" onClick={() => setEditRow({ ...e })} style={{ flex: 1, background: C.amberL, color: C.amberD, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>{t.common.edit}</button>
-                      <button type="button" onClick={() => handleDelete(e.id)} style={{ flex: 1, background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>{t.common.delete}</button>
+                      <button type="button" onClick={() => handleDelete(entries.find((r) => r.id === e.id) ?? e)} style={{ flex: 1, background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>{t.common.delete}</button>
+                      </>}
                     </>
                   }
                 />
@@ -403,9 +447,9 @@ export function Income() {
               </thead>
               <tbody>
                 {loading && entries.length === 0 && <SkeletonTableRows rows={6} columns={7} />}
-                {entries.map((e, i) => (
+                {rows.map((e, i) => (
                   <tr key={e.id} style={{ borderBottom: `1px solid ${C.border}`, background: i % 2 === 0 ? C.card : "var(--row-alt)" }}>
-                    <td style={{ padding: "10px 14px", fontFamily: "monospace", color: C.teal, fontWeight: 600 }}>{e.receipt}</td>
+                    <td style={{ padding: "10px 14px", fontFamily: "monospace", color: C.teal, fontWeight: 600 }}>{e.receipt} <QueuedBadge change={changes.get(e.id)} /></td>
                     <td style={{ padding: "10px 14px" }}><Badge label={t.income.categoryNames[e.category] || e.category} color={C.emerald} /></td>
                     <td style={{ padding: "10px 14px", fontWeight: 700, color: C.emerald }}>{fmt(e.amount)}</td>
                     <td style={{ padding: "10px 14px", color: C.muted }}>{e.date}</td>
@@ -413,8 +457,10 @@ export function Income() {
                     <td style={{ padding: "10px 14px", color: C.muted }}>{e.note || "—"}</td>
                     <td style={{ padding: "10px 14px", whiteSpace: "nowrap" }}>
                       <button type="button" onClick={() => openReceipt(e)} style={{ background: C.tealL, color: C.tealD, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer", marginRight: 4 }}>{t.common.receipt}</button>
+                      {!changes.get(e.id)?.deleted && <>
                       <button type="button" onClick={() => setEditRow({ ...e })} style={{ background: C.amberL, color: C.amberD, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer", marginRight: 4 }}>{t.common.edit}</button>
-                      <button type="button" onClick={() => handleDelete(e.id)} style={{ background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" }}>{t.common.delete}</button>
+                      <button type="button" onClick={() => handleDelete(entries.find((r) => r.id === e.id) ?? e)} style={{ background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" }}>{t.common.delete}</button>
+                      </>}
                     </td>
                   </tr>
                 ))}
@@ -530,7 +576,7 @@ export function Income() {
             <input value={editRow.note} onChange={(e) => setEditRow({ ...editRow, note: e.target.value })} style={{ ...fieldStyle, marginBottom: 8 }} />
             <input type="date" value={editRow.date} onChange={(e) => setEditRow({ ...editRow, date: e.target.value })} style={{ ...fieldStyle, marginBottom: 12 }} />
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" onClick={handleUpdate} style={{ flex: 1, background: C.emerald, color: "#fff", border: "none", borderRadius: 8, padding: 10, cursor: "pointer" }}>{t.common.save}</button>
+              <button type="button" disabled={saving} onClick={handleUpdate} style={{ flex: 1, background: C.emerald, color: "#fff", border: "none", borderRadius: 8, padding: 10, cursor: "pointer" }}>{t.common.save}</button>
               <button type="button" onClick={() => setEditRow(null)} style={{ flex: 1, background: C.slateL, border: "none", borderRadius: 8, padding: 10, cursor: "pointer" }}>{t.common.cancel}</button>
             </div>
           </div>

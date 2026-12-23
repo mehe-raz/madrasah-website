@@ -83,11 +83,11 @@ import type {
   CameraEvent,
 } from "../types";
 import { cacheGetResponse, getCachedGetResponse } from "./offlineCache";
-import { enqueueOutboxEntry, findPendingEntries, removeOutboxEntry, removeSupersededEntries } from "./offlineDb";
+import { enqueueOutboxEntry, findPendingEntries, getOutboxEntriesFor, removeOutboxEntry, removeSupersededEntries } from "./offlineDb";
 import { isServerDown, noteDataChanged } from "./offlineFallback";
 import { noteFreshRead, noteStaleRead } from "./staleData";
 import { todayInDhaka } from "./dhakaDate";
-import { diffForEdit, mergeQueued, mismatchesIn, sortOldestFirst, type Mismatch } from "./syncPolicy";
+import { deleteAfterEdit, deleteBody, diffForEdit, mergeQueued, mismatchesIn, sortOldestFirst, type Mismatch } from "./syncPolicy";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -297,11 +297,16 @@ async function requestOrQueue<T>(
     });
     // A sheet saved live replaces any older queued copy of it.
     await removeSupersededEntries(path, body, startedAt).catch(() => {});
+    if (method === "DELETE") await dropUnsentEdits(path).catch(() => {});
     return { data, queued: false };
   } catch (e) {
     if (!(e instanceof NetworkError)) throw e;
     if (!OFFLINE_QUEUE_ENABLED) throw e;
     let stored = queuedBody;
+    if (method === "DELETE") {
+      const edit = sortOldestFirst(await findPendingEntries(path, "PATCH").catch(() => []))[0];
+      if (edit) stored = deleteAfterEdit(edit.body, stored);
+    }
     // A second offline save of the same thing joins the unsent first one.
     const joined: string[] = [];
     for (const earlier of sortOldestFirst(await findPendingEntries(path, method).catch(() => []))) {
@@ -312,9 +317,19 @@ async function requestOrQueue<T>(
     }
     await enqueueOutboxEntry({ clientRequestId, path, method, body: stored });
     for (const id of joined) await removeOutboxEntry(id);
+    if (method === "DELETE") await dropUnsentEdits(path);
     return { data: null, queued: true };
   }
 }
+
+/** The entry is being deleted: edits of it that were never sent have no use any more. */
+async function dropUnsentEdits(path: string): Promise<void> {
+  for (const e of await getOutboxEntriesFor(path, "PATCH")) {
+    if (e.status !== "syncing") await removeOutboxEntry(e.clientRequestId);
+  }
+}
+
+type Deleted = { ok: boolean; pendingApproval?: boolean; request?: DeleteRequest };
 
 type StaffCreateBody = { name: string; phone?: string; designation: string; class?: string; joiningDate?: string; note?: string; userId?: number | null; fingerprintId?: string; cardUid?: string; shiftId?: number | null };
 type StaffUpdateBody = Partial<{ name: string; phone: string; designation: string; class: string; joiningDate: string; note: string; userId: number | null; status: "Active" | "Inactive"; fingerprintId: string; cardUid: string; shiftId: number | null }>;
@@ -613,11 +628,22 @@ export const api = {
   createIncomeOrQueue: (body: { category: string; amount: number; note?: string; method?: string; date: string }) =>
     requestOrQueue<IncomeEntry>("/income", "POST", body),
 
-  updateIncome: (id: number, body: Partial<IncomeEntry>) =>
-    request<IncomeEntry>(`/income/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-
-  deleteIncome: (id: number) =>
-    request<{ ok: boolean; pendingApproval?: boolean; request?: DeleteRequest }>(`/income/${id}`, { method: "DELETE" }),
+  // Edit / delete of a money entry, online or waiting for a connection. The old
+  // values go along, so the server refuses if someone else changed the entry
+  // meanwhile. shown = what the form started with (an unsent edit included),
+  // original = the entry as the server gave it.
+  updateIncomeOrQueue: (original: IncomeEntry, shown: IncomeEntry, next: Partial<IncomeEntry>, keepMine = false) => {
+    const { changes, base } = diffForEdit({ ...shown }, { ...next }, { ...original });
+    return requestOrQueue<IncomeEntry>(`/income/${original.id}`, "PATCH", keepMine ? changes : { ...changes, _base: base });
+  },
+  deleteIncomeOrQueue: (row: IncomeEntry, keepMine = false) =>
+    requestOrQueue<Deleted>(`/income/${row.id}`, "DELETE", keepMine ? {} : deleteBody({ ...row })),
+  updateExpenseOrQueue: (original: Expense, shown: Expense, next: Partial<Expense>, keepMine = false) => {
+    const { changes, base } = diffForEdit({ ...shown }, { ...next }, { ...original });
+    return requestOrQueue<Expense>(`/expenses/${original.id}`, "PATCH", keepMine ? changes : { ...changes, _base: base });
+  },
+  deleteExpenseOrQueue: (row: Expense, keepMine = false) =>
+    requestOrQueue<Deleted>(`/expenses/${row.id}`, "DELETE", keepMine ? {} : deleteBody({ ...row })),
 
   getExpenses: (params?: { from?: string; to?: string }) => {
     const qs = new URLSearchParams();
@@ -677,9 +703,6 @@ export const api = {
 
   createExpenseOrQueue: (body: { cat: string; amount: number; note?: string }) =>
     requestOrQueue<Expense>("/expenses", "POST", body, { ...body, date: todayInDhaka() }),
-
-  deleteExpense: (id: number) =>
-    request<{ ok: boolean; pendingApproval?: boolean; request?: DeleteRequest }>(`/expenses/${id}`, { method: "DELETE" }),
 
   getDeleteRequests: () => request<DeleteRequest[]>("/delete-requests"),
 

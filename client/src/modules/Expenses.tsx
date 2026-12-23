@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { SkeletonTableRows } from "../components/Skeleton";
 import { StatCard } from "../components/StatCard";
 import { useLanguage } from "../context/AppSettingsContext";
-import { api } from "../lib/api";
+import { useChoice } from "../components/ChoiceDialog";
+import { QueuedBadge } from "../components/QueuedBadge";
+import { useQueuedChanges } from "../hooks/useQueuedChanges";
+import { ConflictError, api } from "../lib/api";
+import { describeMismatch } from "../lib/syncPolicy";
+import { Button } from "../components/ui/Button";
 import { fmt } from "../lib/fmt";
 import { Icons, type IconKey } from "../lib/icons";
 import { C } from "../theme/colors";
@@ -33,13 +38,16 @@ const QUICK_ICONS: Record<string, IconKey> = {
 
 export function Expenses() {
   const { t } = useLanguage();
+  const { ask, dialog } = useChoice();
   const categoryLabel = (value: string) => {
     const found = EXPENSE_CATEGORIES.find((c) => c.value === value);
     return found ? t.expenses[found.labelKey] : value;
   };
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState({ cat: "", amount: "", note: "" });
+  const [form, setForm] = useState({ cat: "", amount: "", note: "", date: "" });
+  // The entry being edited (as the server gave it); null while adding a new one.
+  const [editing, setEditing] = useState<Expense | null>(null);
   const [error, setError] = useState("");
   const [queuedMessage, setQueuedMessage] = useState("");
   const [loadError, setLoadError] = useState(false);
@@ -86,6 +94,7 @@ export function Expenses() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, pageSize]);
 
+  const { changes, withChanges, refresh } = useQueuedChanges("expenses", () => void load(page));
   const total = summaryTotal;
 
   const byCategory = useMemo(() => {
@@ -99,13 +108,22 @@ export function Expenses() {
 
 
   const openAdd = (cat?: string) => {
-    setForm({ cat: cat || "", amount: "", note: "" });
+    setEditing(null);
+    setForm({ cat: cat || "", amount: "", note: "", date: "" });
     setShowAdd(true);
   };
 
+  const openEdit = (row: Expense) => {
+    const now = withChanges(row);
+    setEditing(row);
+    setForm({ cat: now.cat, amount: String(now.amount), note: now.note || "", date: now.date });
+    setShowAdd(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const handleAdd = async () => {
-    if (!form.cat || !form.amount) return;
-    if (!Number.isInteger(Number(form.amount))) {
+    if (!form.cat || !form.amount || (editing && !form.date)) return;
+    if (!Number.isInteger(Number(form.amount)) || Number(form.amount) <= 0) {
       setError(t.expenses.amountMustBeInteger);
       return;
     }
@@ -113,9 +131,20 @@ export function Expenses() {
     setError("");
     setQueuedMessage("");
     try {
-      const result = await api.createExpenseOrQueue({ cat: form.cat, amount: Number(form.amount), note: form.note });
-      setForm({ cat: "", amount: "", note: "" });
+      const next = { cat: form.cat, amount: Number(form.amount), note: form.note };
+      const result = editing
+        ? await orAsk((mine) => api.updateExpenseOrQueue(editing, withChanges(editing), { ...next, date: form.date }, mine))
+        : await api.createExpenseOrQueue(next);
+      setForm({ cat: "", amount: "", note: "", date: "" });
       setShowAdd(false);
+      if (editing) {
+        setEditing(null);
+        await refresh();
+        if (result?.queued) setQueuedMessage(t.offline.queuedForSync);
+        else load(page);
+        return;
+      }
+      if (!result) return;
       if (result.queued) {
         setQueuedMessage(t.offline.queuedForSync);
         return;
@@ -135,14 +164,35 @@ export function Expenses() {
     }
   };
 
-  const handleDelete = async (id: number) => {
-    setError("");
+  // null = someone else changed the entry, and theirs stays.
+  const orAsk = async <T,>(send: (keepMine: boolean) => Promise<T>): Promise<T | null> => {
     try {
-      const res = await api.deleteExpense(id);
-      if (res.pendingApproval) {
-        alert(t.expenses.deleteApprovalSent);
+      return await send(false);
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
+      const mine = await ask({
+        title: t.duplicates.differTitle,
+        message: [t.duplicates.editDiffer, e.by && t.duplicates.by.replace("{name}", e.by)].filter(Boolean).join(" "),
+        lines: e.mismatches.map((m) => describeMismatch(m, t.duplicates)),
+        yes: t.duplicates.keepMine,
+        no: t.duplicates.keepTheirs,
+      });
+      return mine ? send(true) : null;
+    }
+  };
+
+  const handleDelete = async (row: Expense) => {
+    if (!confirm(t.expenses.deleteConfirm)) return;
+    setError("");
+    setQueuedMessage("");
+    try {
+      const result = await orAsk((mine) => api.deleteExpenseOrQueue(row, mine));
+      await refresh();
+      if (result?.queued) {
+        setQueuedMessage(t.offline.queuedForSync);
         return;
       }
+      if (result?.data?.pendingApproval) alert(t.expenses.deleteApprovalSent);
       // Re-fetch the current page + summary now that the server confirmed
       // the delete, instead of just filtering the row out locally.
       load(page);
@@ -153,6 +203,7 @@ export function Expenses() {
 
   return (
     <div>
+      {dialog}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
         <h2 style={{ fontSize: 22, fontWeight: 700, color: C.text }}>{t.expenses.title}</h2>
         <button type="button" onClick={() => openAdd()} style={{ background: C.amber, color: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontWeight: 600, cursor: "pointer", fontSize: 14 }}>+ {t.expenses.addNew}</button>
@@ -203,7 +254,7 @@ export function Expenses() {
 
       {showAdd && (
         <div style={{ background: C.amberL, border: `1px solid ${C.amber}40`, borderRadius: 12, padding: 20, marginBottom: 16 }}>
-          <h3 style={{ fontSize: 15, fontWeight: 600, color: C.amberD, marginBottom: 12 }}>{t.expenses.addNew}</h3>
+          <h3 style={{ fontSize: 15, fontWeight: 600, color: C.amberD, marginBottom: 12 }}>{editing ? t.expenses.editExpense : t.expenses.addNew}</h3>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 10, marginBottom: 12 }}>
             <div>
               <label style={{ fontSize: 12, color: C.amberD, display: "block", marginBottom: 4 }}>{t.expenses.category}</label>
@@ -213,6 +264,7 @@ export function Expenses() {
                 style={{ width: "100%", border: `1px solid ${C.amber}60`, borderRadius: 6, padding: "7px 10px", fontSize: 13, boxSizing: "border-box" }}
               >
                 <option value="">—</option>
+                {form.cat && !EXPENSE_CATEGORIES.some((c) => c.value === form.cat) && <option value={form.cat}>{form.cat}</option>}
                 {EXPENSE_CATEGORIES.map((c) => (
                   <option key={c.value} value={c.value}>{t.expenses[c.labelKey]}</option>
                 ))}
@@ -227,6 +279,12 @@ export function Expenses() {
               <input type="text" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} style={{ width: "100%", border: `1px solid ${C.amber}60`, borderRadius: 6, padding: "7px 10px", fontSize: 13, boxSizing: "border-box" }} />
             </div>
           </div>
+          {editing && (
+            <label className="expense-edit-date">
+              {t.expenses.date}
+              <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+            </label>
+          )}
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" disabled={saving} onClick={handleAdd} style={{ background: C.amber, color: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontWeight: 600, cursor: saving ? "not-allowed" : "pointer", fontSize: 13, opacity: saving ? 0.7 : 1 }}>{saving ? "…" : t.common.save}</button>
             <button type="button" onClick={() => setShowAdd(false)} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 18px", cursor: "pointer", fontSize: 13 }}>{t.common.cancel}</button>
@@ -245,15 +303,20 @@ export function Expenses() {
           </thead>
           <tbody>
             {loading && expenses.length === 0 && <SkeletonTableRows rows={6} columns={6} />}
-            {expenses.map((e, i) => (
+            {expenses.map(withChanges).map((e, i) => (
               <tr key={e.id} style={{ borderBottom: `1px solid ${C.border}`, background: i % 2 === 0 ? C.card : "var(--row-alt)" }}>
                 <td style={{ padding: "10px 14px", color: C.muted }}>{(page - 1) * pageSize + i + 1}</td>
-                <td style={{ padding: "10px 14px", fontWeight: 600, color: C.text }}>{categoryLabel(e.cat)}</td>
+                <td style={{ padding: "10px 14px", fontWeight: 600, color: C.text }}>{categoryLabel(e.cat)} <QueuedBadge change={changes.get(e.id)} /></td>
                 <td style={{ padding: "10px 14px", fontWeight: 700, color: C.rose }}>{fmt(e.amount)}</td>
                 <td style={{ padding: "10px 14px", color: C.muted }}>{e.date}</td>
                 <td style={{ padding: "10px 14px", color: C.muted }}>{e.note}</td>
                 <td style={{ padding: "10px 14px" }}>
-                  <button type="button" onClick={() => handleDelete(e.id)} style={{ background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontSize: 12 }}>{t.common.delete}</button>
+                  {!changes.get(e.id)?.deleted && (
+                    <div className="row-actions">
+                      <Button variant="amber" onClick={() => openEdit(expenses[i])}>{t.common.edit}</Button>
+                      <Button variant="rose" onClick={() => void handleDelete(expenses[i])}>{t.common.delete}</Button>
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}

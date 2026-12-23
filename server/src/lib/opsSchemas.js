@@ -24,6 +24,15 @@ const expenseCreateSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
+const expenseUpdateSchema = z.object({
+  cat: z.string().trim().min(1, "ক্যাটাগরি আবশ্যক").max(60).optional(),
+  amount: z.coerce.number().int("পূর্ণ সংখ্যা লিখুন (টাকা, দশমিক ছাড়া)").positive("সঠিক পরিমাণ আবশ্যক").optional(),
+  note: z.string().trim().max(300).optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  // What the screen showed before the edit: see lib/editConflict.js.
+  _base: z.record(z.string(), z.unknown()).optional(),
+});
+
 const ATTENDANCE_STATUSES = ["উপস্থিত", "অনুপস্থিত", "দেরিতে"];
 
 // docs/SHIFT_SCHEDULE_PLAN.md, Phase 4 — entryTime/exitTime accepted here
@@ -112,6 +121,7 @@ const attendanceDeviceUpdateSchema = z.object({
 
 module.exports = {
   expenseCreateSchema,
+  expenseUpdateSchema,
   attendanceSaveSchema,
   staffAttendanceSaveSchema,
   ATTENDANCE_STATUSES,

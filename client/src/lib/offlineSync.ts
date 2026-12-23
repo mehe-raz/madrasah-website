@@ -72,7 +72,7 @@ async function sendAll(): Promise<FlushResult> {
       });
       const body: unknown = await res.json().catch(() => ({}));
       const message = (body as { error?: string }).error || `HTTP ${res.status}`;
-      const outcome = classifyResponse(res.status, message);
+      const outcome = classifyResponse(res.status, message, entry.method);
       const skipped = outcome === "synced" ? skippedCount(body) : 0;
       if (skipped > 0) {
         // Accepted, but not everyone was saved: a person has to see that.

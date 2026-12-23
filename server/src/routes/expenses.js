@@ -3,10 +3,11 @@ const db = require("../db");
 const { createDeleteRequest, isApprovalRole } = require("../lib/deleteRequests");
 const { requirePermission } = require("../middleware/rbac");
 const { requirePlanFeature } = require("../middleware/planGate");
-const { recordAudit } = require("../lib/auditLog");
+const { recordAudit, lastActorName } = require("../lib/auditLog");
+const { findEditConflicts, findDeleteConflicts, conflictMessage, splitBase } = require("../lib/editConflict");
 const { deleteToBin } = require("../lib/recycleBin");
 const { validate } = require("../middleware/validate");
-const { expenseCreateSchema } = require("../lib/opsSchemas");
+const { expenseCreateSchema, expenseUpdateSchema } = require("../lib/opsSchemas");
 const { bdDate } = require("../lib/bdTime");
 const { idempotent } = require("../middleware/idempotency");
 
@@ -23,7 +24,7 @@ function clampInt(value, fallback, min, max) {
 }
 
 function parseListOptions(query) {
-  const limit = clampInt(query.limit, 25, 1, 100);
+  const limit = clampInt(query.limit, 25, 1, 500);
   const page = clampInt(query.page, 1, 1, 100000);
   const paginate = query.paginate === "1" || query.paginate === "true" || query.page != null || query.limit != null;
   return { limit, page, paginate };
@@ -101,9 +102,50 @@ router.post("/", validate(expenseCreateSchema), idempotent(async (req, res) => {
   res.status(201).json({ id: result.insertId, cat, amount: amt, date, note: note || "" });
 }));
 
-router.delete("/:id", async (req, res) => {
+const GONE = "এই এন্ট্রিটি আর নেই, কেউ আগেই মুছে ফেলেছেন।";
+
+router.patch("/:id", validate(expenseUpdateSchema), idempotent(async (req, res) => {
+  const { base, rest: changes } = splitBase(req.body);
+  // Locked, so two edits at the same moment are compared one after the other.
+  const result = await db.withTransaction(async (tx) => {
+    const existing = await tx.get("SELECT * FROM expenses WHERE id = $1 FOR UPDATE", [req.params.id]);
+    if (!existing) return {};
+    const conflicts = findEditConflicts(existing, changes, base);
+    if (conflicts.length) return { existing, conflicts };
+    await tx.run(
+      `UPDATE expenses SET cat = COALESCE($1, cat), amount = COALESCE($2, amount),
+         note = COALESCE($3, note), date = COALESCE($4, date) WHERE id = $5`,
+      [changes.cat ?? null, changes.amount ?? null, changes.note ?? null, changes.date ?? null, existing.id]
+    );
+    return { existing, updated: await tx.get("SELECT * FROM expenses WHERE id = $1", [existing.id]) };
+  });
+  const { existing, updated, conflicts } = result;
+  if (!existing) return res.status(404).json({ error: GONE });
+  if (conflicts) {
+    return res.status(409).json({ error: conflictMessage(conflicts), conflicts, by: await lastActorName("expense", existing.id) });
+  }
+  await recordAudit({
+    action: "expense.updated",
+    actor: req.user,
+    entityType: "expense",
+    entityId: existing.id,
+    label: `Updated expense ৳${updated.amount} - ${updated.cat}`,
+    details: {
+      before: { cat: existing.cat, amount: existing.amount, date: existing.date },
+      after: { cat: updated.cat, amount: updated.amount, date: updated.date },
+    },
+  });
+  res.json(updated);
+}));
+
+router.delete("/:id", idempotent(async (req, res) => {
   const existing = await db.get("SELECT * FROM expenses WHERE id = $1", [req.params.id]);
-  if (!existing) return res.status(404).json({ error: "ব্যয় পাওয়া যায়নি" });
+  if (!existing) return res.status(404).json({ error: GONE });
+
+  const conflicts = findDeleteConflicts(existing, splitBase(req.body).base, ["cat", "amount", "date"]);
+  if (conflicts.length) {
+    return res.status(409).json({ error: conflictMessage(conflicts), conflicts, by: await lastActorName("expense", existing.id) });
+  }
 
   if (!isApprovalRole(req.user?.role)) {
     const request = await createDeleteRequest({
@@ -117,7 +159,7 @@ router.delete("/:id", async (req, res) => {
   }
 
   const result = await deleteToBin("expense", existing.id, req.user);
-  if (!result.deleted) return res.status(404).json({ error: "ব্যয় পাওয়া যায়নি" });
+  if (!result.deleted) return res.status(404).json({ error: GONE });
   await recordAudit({
     action: "expense.deleted",
     actor: req.user,
@@ -126,6 +168,6 @@ router.delete("/:id", async (req, res) => {
     label: `Deleted expense ৳${existing.amount} - ${existing.cat}`,
   });
   res.json({ ok: true });
-});
+}));
 
 module.exports = router;
