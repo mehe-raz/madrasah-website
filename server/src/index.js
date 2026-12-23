@@ -481,8 +481,15 @@ app.get("/api/backup/google/callback", require("./routes/backup").googleCallback
 // per-request tenant resolution in tenantResolve.js's isSkippedPath().
 app.post("/api/backup/cron-run", require("./routes/backup").cronRunHandler);
 
+// One Cloud Scheduler trigger for all periodic jobs (monthly fee, auto-absent,
+// guardian reminders, gate, expiry scan, recycle bin). Same reasoning as the
+// backup trigger above: secret-authenticated, registered before requireAuth.
+app.post("/api/cron/tick", require("./routes/cron").tickHandler);
+
 app.use("/api", apiLimiter, requireAuth, verifyCsrfToken, rbacMiddleware);
 
+// Year-end class promotion — must come before /api/students so "promotion" is not read as an id.
+app.use("/api/students/promotion", require("./routes/promotion"));
 app.use("/api/students", require("./routes/students"));
 app.use("/api/attendance", require("./routes/attendance"));
 // Admin device management for attendance_devices (Phase 2) — the device's

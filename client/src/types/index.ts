@@ -1252,3 +1252,39 @@ export interface SupportThreadDetail {
   thread: SupportThread;
   messages: SupportMessage[];
 }
+
+// শিক্ষাবর্ষের ক্লাস প্রমোশন (server: routes/promotion.js, lib/promotion.js).
+export interface PromotionClassRow {
+  en: string;
+  bn: string;
+  bnPath: string;
+  count: number;
+  suggestedNext: string | null;
+}
+
+export interface PromotionTarget {
+  en: string;
+  bn: string;
+  bnPath: string;
+}
+
+export interface PromotionRunSummary {
+  at: string;
+  by: { id: number | null; name: string };
+  academicYear: string;
+  counts: { promoted: number; graduated: number; stayed: number };
+}
+
+export interface PromotionPreview {
+  academicYear: string;
+  classes: PromotionClassRow[];
+  targets: PromotionTarget[];
+  unknownClasses: { class: string; count: number }[];
+  lastRun: PromotionRunSummary | null;
+}
+
+export interface PromotionClassStudent {
+  id: number;
+  name: string;
+  roll: string;
+}

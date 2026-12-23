@@ -1,4 +1,6 @@
 import type {
+  PromotionClassStudent,
+  PromotionPreview,
   AdmissionApplication,
   AdmissionApplicationInput,
   AttendanceDevice,
@@ -1537,5 +1539,22 @@ export const api = {
     restore: (id: number) => request<RecycleBinRestoreResult>(`/recycle-bin/${id}/restore`, { method: "POST" }),
     // Super Admin only (server enforces it too).
     purge: (id: number) => request<{ ok: boolean }>(`/recycle-bin/${id}`, { method: "DELETE" }),
+  },
+
+  // শিক্ষাবর্ষের ক্লাস প্রমোশন — Admin + Super Admin (server enforces it too).
+  // Deliberately plain request(), never requestOrQueue(): a bulk change must not wait in an offline queue.
+  promotion: {
+    preview: () => request<PromotionPreview>("/students/promotion/preview"),
+    classStudents: (cls: string) =>
+      request<PromotionClassStudent[]>(`/students/promotion/class-students?class=${encodeURIComponent(cls)}`),
+    apply: (body: { academicYear: string; mappings: Record<string, string>; holdBackIds: number[] }) =>
+      request<{ ok: boolean; academicYear: string; total: number; counts: { promoted: number; graduated: number; stayed: number } }>(
+        "/students/promotion/apply",
+        { method: "POST", body: JSON.stringify(body) }
+      ),
+    undo: () =>
+      request<{ ok: boolean; academicYear: string; reverted: number; skipped: number }>("/students/promotion/undo", {
+        method: "POST",
+      }),
   },
 };

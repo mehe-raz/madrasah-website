@@ -312,3 +312,15 @@ Testing procedure: `docs/OFFLINE_FIRST_TESTING.md`.
 - **No architecture-decision log** (a `DECISIONS.md`) exists yet — if a
   non-obvious technical choice is made during a task, consider proposing one
   rather than letting the reasoning live only in a commit message.
+
+## Periodic jobs trigger and class promotion
+
+- `POST /api/cron/tick` (`server/src/routes/cron.js`, helpers in `lib/cronTick.js`): one Cloud Scheduler
+  trigger that runs auto-absent, guardian reminders, gate, monthly fee, expiry scan and recycle-bin purge.
+  Secret header `x-cron-secret` (`CRON_TICK_SECRET` or `BACKUP_CRON_SECRET`). Setup: `docs/DEPLOYMENT_CHECKLIST.md`.
+- Year-end class promotion: server `routes/promotion.js` (mounted at `/api/students/promotion`, Admin +
+  Super Admin only), `lib/promotion.js` (DB, one transaction, undo snapshot in settings key
+  `promotionLastRun`), `lib/promotionPlan.js` (pure, unit tested); client `modules/Promotion.tsx`
+  (route `/students/promotion`, button on the Students page). Changes `students.class` and
+  `students."academicYear"` only; "pass out" sets status `Inactive`. `previousClass` is never touched
+  (it holds the class at the student's previous institution).

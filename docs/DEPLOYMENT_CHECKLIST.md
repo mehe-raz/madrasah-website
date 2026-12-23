@@ -95,3 +95,18 @@ suite (see AGENTS.md), so it will not catch a scoping mistake below.
 - Use the Settings backup screen to configure local or Google Drive synced backup folders.
 - Render Free instances do not provide permanent local database storage. For production data, use a persistent disk and set `DATA_DIR` to that disk path, or restore from a downloaded `.db` backup after a reset.
 - Super Admins can restore a downloaded backup from Settings -> Backup -> Restore backup database.
+
+## Cloud Scheduler — periodic jobs (`POST /api/cron/tick`)
+
+Cloud Run sleeps when idle, so in-process timers do not run reliably. One
+Cloud Scheduler job wakes the service and runs every due job in that request.
+
+1. Cloud Scheduler → Create job. Schedule `*/5 * * * *`, time zone Asia/Dhaka.
+2. Target HTTP, method POST, URL `https://<your-domain>/api/cron/tick`.
+3. Header `x-cron-secret` = the value of `BACKUP_CRON_SECRET` (or
+   `CRON_TICK_SECRET` if you set that instead).
+4. Press "Force run" once; the JSON reply lists each job (`?all=1` forces every
+   job regardless of its time gate).
+
+Runs: auto-absent, guardian reminders, gate auto-close, monthly fee, expiry
+scan, recycle-bin purge. The daily backup keeps its own job (`/api/backup/cron-run`).

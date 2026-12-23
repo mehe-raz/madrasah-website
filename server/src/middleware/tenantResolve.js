@@ -50,6 +50,8 @@ function isSkippedPath(path) {
   // the way (and 404, since Cloud Scheduler doesn't hit a *.tenant.
   // example.com host).
   if (path === "/api/backup/cron-run") return true;
+  // Cloud Scheduler's periodic trigger for all jobs (routes/cron.js) — same reasoning.
+  if (path === "/api/cron/tick") return true;
   return false;
 }
 

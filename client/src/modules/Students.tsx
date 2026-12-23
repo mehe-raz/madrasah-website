@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { SkeletonTableRows } from "../components/Skeleton";
 import { RecordCard, RecordCardList } from "../components/RecordCard";
 import { Badge } from "../components/Badge";
@@ -14,6 +15,7 @@ import { printAdmissionForm, printAdmissionSummary, printReportTable, printStude
 import { C } from "../theme/colors";
 import type { Student, StudentDocuments } from "../types";
 import { useAppSettings } from "../context/AppSettingsContext";
+import { useAuth } from "../context/AuthContext";
 import { usePlanFeatures } from "../context/PlanContext";
 import type { Dict } from "../i18n/bn";
 
@@ -189,6 +191,7 @@ function readFile(file: File, t: Dict, imageOnly = false): Promise<string> {
 
 export function Students() {
   const { t, tr, classTree } = useAppSettings();
+  const { user: authUser } = useAuth();
   const isMobile = useMediaQuery("(max-width: 768px)");
   // docs/GENERAL_MODE_PLAN.md, Phase 4 — department filter tabs, derived
   // from this tenant's own class/jamaat tree top-level departments (see
@@ -657,9 +660,16 @@ export function Students() {
           <h2 className="page-header__title">{t.students.admissionTitle}</h2>
           <p className="page-header__subtitle">{t.students.admissionSubtitle}</p>
         </div>
-        <Button variant="emerald" solid onClick={startCreate}>
-          {t.students.newAdmission}
-        </Button>
+        <div className="page-header__actions">
+          {(authUser?.role === "Super Admin" || authUser?.role === "Admin") && (
+            <Link to="/students/promotion" className="ds-btn ds-btn--outline">
+              {t.promotion.title}
+            </Link>
+          )}
+          <Button variant="emerald" solid onClick={startCreate}>
+            {t.students.newAdmission}
+          </Button>
+        </div>
       </div>
 
       <div className="filter-bar">

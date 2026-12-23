@@ -55,6 +55,7 @@ const InstitutionBilling = lazy(() =>
   import("./modules/InstitutionBilling").then((m) => ({ default: m.InstitutionBilling }))
 );
 const Students = lazy(() => import("./modules/Students").then((m) => ({ default: m.Students })));
+const Promotion = lazy(() => import("./modules/Promotion").then((m) => ({ default: m.Promotion })));
 const Website = lazy(() => import("./modules/Website").then((m) => ({ default: m.Website })));
 const WebsitePreview = lazy(() => import("./pages/WebsitePreview").then((m) => ({ default: m.WebsitePreview })));
 const WebsiteSectionEditor = lazy(() => import("./modules/WebsiteSectionEditor").then((m) => ({ default: m.WebsiteSectionEditor })));
@@ -137,6 +138,7 @@ export default function App() {
               <Route element={<PlanProvider><Layout /></PlanProvider>}>
                 <Route index element={<Dashboard />} />
                 <Route path="students" element={<Students />} />
+                <Route path="students/promotion" element={<Promotion />} />
                 <Route path="attendance" element={<Attendance />} />
                 <Route
                   path="income"
