@@ -6,6 +6,7 @@ const { recordAudit } = require("../lib/auditLog");
 const { validate } = require("../middleware/validate");
 const { attendanceSaveSchema } = require("../lib/opsSchemas");
 const { idempotent } = require("../middleware/idempotency");
+const { splitByBase } = require("../lib/attendanceConflict");
 // docs/SHIFT_SCHEDULE_PLAN.md, Phase 7 — computes the "X মিনিট দেরি" badge
 // value shown per row; resolveShiftForClass reused here rather than a raw
 // join so the "no shift assigned" fallback stays defined in exactly one
@@ -101,23 +102,39 @@ router.post("/", validate(attendanceSaveSchema), idempotent(async (req, res) => 
   // (opsSchemas.js, Phase 4); a manual save that doesn't touch them must
   // NOT null out a value a device punch already set today, hence
   // COALESCE(EXCLUDED.x, attendance.x) rather than a plain overwrite.
-  const valuePlaceholders = [];
-  const params = [];
-  records.forEach((r, i) => {
-    const base = i * 5;
-    valuePlaceholders.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5})`);
-    params.push(r.studentId, date, r.status, r.entryTime || null, r.exitTime || null);
-  });
+  // One sheet of a day at a time, so the check and the save can't be split by another save.
+  const conflicts = await db.withTransaction(async (tx) => {
+    await tx.run("SELECT pg_advisory_xact_lock(hashtext($1))", [`attendance:${date}`]);
+    const rows = await tx.all(
+      `SELECT p.id, p.name, a.status, a."entryTime",
+              (COALESCE(p."fingerprintId", '') <> '' OR COALESCE(p."cardUid", '') <> '') AS enrolled
+         FROM students p LEFT JOIN attendance a ON a."studentId" = p.id AND a.date = $1
+        WHERE p.id = ANY($2)`,
+      [date, records.map((r) => r.studentId)]
+    );
+    const { save, conflicts: differing } = splitByBase(records, "studentId", new Map(rows.map((r) => [r.id, r])));
+    if (!save.length) return differing;
 
-  await db.run(
-    `INSERT INTO attendance ("studentId", date, status, "entryTime", "exitTime")
-     VALUES ${valuePlaceholders.join(", ")}
-     ON CONFLICT ("studentId", date) DO UPDATE SET
-       status = EXCLUDED.status,
-       "entryTime" = COALESCE(EXCLUDED."entryTime", attendance."entryTime"),
-       "exitTime" = COALESCE(EXCLUDED."exitTime", attendance."exitTime")`,
-    params
-  );
+    const valuePlaceholders = [];
+    const params = [];
+    save.forEach((r, i) => {
+      const base = i * 5;
+      valuePlaceholders.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5})`);
+      params.push(r.studentId, date, r.status, r.entryTime || null, r.exitTime || null);
+    });
+
+    await tx.run(
+      `INSERT INTO attendance ("studentId", date, status, "entryTime", "exitTime")
+       VALUES ${valuePlaceholders.join(", ")}
+       ON CONFLICT ("studentId", date) DO UPDATE SET
+         status = EXCLUDED.status,
+         "entryTime" = COALESCE(EXCLUDED."entryTime", attendance."entryTime"),
+         "exitTime" = COALESCE(EXCLUDED."exitTime", attendance."exitTime")`,
+      params
+    );
+    return differing;
+  });
+  const savedCount = records.length - conflicts.length;
   // One summary entry per save, not one per student record — a single
   // attendance sheet can cover hundreds of students, and per-row entries
   // would drown out everything else in the audit log without adding
@@ -126,10 +143,10 @@ router.post("/", validate(attendanceSaveSchema), idempotent(async (req, res) => 
     action: "attendance.saved",
     actor: req.user,
     entityType: "attendance",
-    label: `Saved attendance for ${date} (${records.length} student(s))`,
-    details: { date, count: records.length },
+    label: `Saved attendance for ${date} (${savedCount} student(s))`,
+    details: { date, count: savedCount, conflicts: conflicts.length },
   });
-  res.json({ ok: true, date });
+  res.json({ ok: true, date, conflicts });
 }));
 
 module.exports = router;

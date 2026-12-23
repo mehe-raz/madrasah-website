@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   bodyToSend, classifyResponse, dataAge, diffForEdit, isEditConflict, isEditRequest, isSuperseded, mergeEditBodies,
-  needsNewRequestId, oldestOf, skippedCount, sortOldestFirst, withoutBase,
+  needsNewRequestId, oldestOf, skippedCount, sortOldestFirst,
+  describeMismatch, forcedBody, mergeQueued, mismatchesIn, onlyRows,
 } from "../../src/lib/syncPolicy.ts";
 
 test("temporary trouble is kept, a real refusal is failed", () => {
@@ -95,7 +96,7 @@ test("edit requests and conflicts are recognised", () => {
   assert.equal(isEditConflict(entry), true);
   assert.equal(isEditConflict({ ...entry, lastStatus: 400 }), false);
   assert.equal(isEditConflict({ ...entry, body: { phone: "1" } }), false);
-  assert.deepEqual(withoutBase(entry.body), { phone: "1" });
+  assert.deepEqual(forcedBody("/students/1", "PATCH", entry.body), { phone: "1" });
 });
 
 test("data age is shown in the largest sensible unit", () => {
@@ -106,4 +107,45 @@ test("data age is shown in the largest sensible unit", () => {
   assert.deepEqual(dataAge("2026-12-14T13:00:00Z", now), { unit: "minute", count: 0 });
   assert.equal(oldestOf(["2026-12-14T10:00:00Z", "2026-12-12T10:00:00Z"]), "2026-12-12T10:00:00Z");
   assert.equal(oldestOf([]), null);
+});
+
+test("mine is right: each kind of entry drops only its own check", () => {
+  assert.deepEqual(forcedBody("/attendance", "POST", { date: "d", records: [{ studentId: 1, status: "a", base: "" }] }), {
+    date: "d", records: [{ studentId: 1, status: "a" }],
+  });
+  assert.deepEqual(forcedBody("/results/subject-batch", "POST", { entries: [], checkExisting: true }), { entries: [], checkExisting: false });
+  assert.deepEqual(forcedBody("/students", "POST", { name: "R" }), { name: "R", confirmDuplicate: true });
+  assert.deepEqual(forcedBody("/hifz/7/para", "PATCH", { para: 4, _base: { para: 3 } }), { para: 4 });
+});
+
+test("two offline saves of one sheet become one, keeping what was first on screen", () => {
+  const a = { date: "d", records: [{ studentId: 1, status: "present", base: "" }, { studentId: 2, status: "late", base: "" }] };
+  const b = { date: "d", records: [{ studentId: 1, status: "absent", base: "present" }, { studentId: 3, status: "late", base: "" }] };
+  assert.deepEqual(mergeQueued("/attendance", "POST", a, b), {
+    date: "d",
+    records: [
+      { studentId: 1, status: "absent", base: "" }, { studentId: 2, status: "late", base: "" }, { studentId: 3, status: "late", base: "" },
+    ],
+  });
+  assert.equal(mergeQueued("/attendance", "POST", a, { ...b, date: "e" }), null);
+  assert.deepEqual(mergeQueued("/hifz/7/para", "PATCH", { para: 4, _base: { para: 3 } }, { para: 5, _base: { para: 4 } }), { para: 5, _base: { para: 3 } });
+});
+
+test("two fees or two admissions are never joined", () => {
+  assert.equal(mergeQueued("/payments", "POST", { studentId: 1, amount: 5 }, { studentId: 1, amount: 5 }), null);
+  assert.equal(mergeQueued("/students", "POST", { name: "R" }, { name: "R" }), null);
+});
+
+test("marks of another subject stay separate", () => {
+  const m = (subjectName: string, marks: number) => ({ class: "c", examName: "e", year: "y", subjectName, entries: [{ studentId: 1, marks }] });
+  assert.equal(mergeQueued("/results/subject-batch", "POST", m("Math", 1), m("Bangla", 2)), null);
+  assert.deepEqual((mergeQueued("/results/subject-batch", "POST", m("Math", 1), m("math ", 2)) as { entries: unknown }).entries, [{ studentId: 1, marks: 2 }]);
+});
+
+test("only the people who differ stay in the outbox", () => {
+  const list = mismatchesIn({ ok: true, conflicts: [{ id: 2, name: "K", current: "absent", yours: "present" }] });
+  assert.equal(list.length, 1);
+  assert.deepEqual(mismatchesIn({ ok: true }), []);
+  assert.deepEqual(onlyRows({ date: "d", records: [{ studentId: 1 }, { studentId: 2 }] }, [2]), { date: "d", records: [{ studentId: 2 }] });
+  assert.equal(describeMismatch({ name: "K", current: "", yours: "x" }, { theirs: "T", yours: "Y" }), "K: T —, Y x");
 });

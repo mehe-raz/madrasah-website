@@ -41,4 +41,15 @@ async function recordAudit({
   }
 }
 
-module.exports = { recordAudit };
+/** Who last did something to a record, for "X already saved this". Empty when unknown. */
+async function lastActorName(entityType, entityId) {
+  const row = await db
+    .get(`SELECT "actorName" FROM audit_logs WHERE "entityType" = $1 AND "entityId" = $2 ORDER BY id DESC LIMIT 1`, [entityType, entityId])
+    .catch(() => null);
+  return row?.actorName || "";
+}
+
+module.exports = {
+  lastActorName,
+  recordAudit,
+};

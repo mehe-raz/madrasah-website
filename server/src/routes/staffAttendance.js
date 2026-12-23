@@ -13,6 +13,7 @@ const { recordAudit } = require("../lib/auditLog");
 const { validate } = require("../middleware/validate");
 const { staffAttendanceSaveSchema } = require("../lib/opsSchemas");
 const { idempotent } = require("../middleware/idempotency");
+const { splitByBase } = require("../lib/attendanceConflict");
 // docs/SHIFT_SCHEDULE_PLAN.md, Phase 7 — same "X মিনিট দেরি" badge support
 // as routes/attendance.js, resolved via staff.shiftId instead of a class
 // lookup.
@@ -65,31 +66,47 @@ router.post("/", validate(staffAttendanceSaveSchema), idempotent(async (req, res
   // Single multi-row INSERT, same reasoning as attendance.js's POST /.
   // Same COALESCE-preserve for entryTime/exitTime as attendance.js —
   // see that file's POST handler comment.
-  const valuePlaceholders = [];
-  const params = [];
-  records.forEach((r, i) => {
-    const base = i * 5;
-    valuePlaceholders.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5})`);
-    params.push(r.staffId, date, r.status, r.entryTime || null, r.exitTime || null);
-  });
+  // One sheet of a day at a time, so the check and the save can't be split by another save.
+  const conflicts = await db.withTransaction(async (tx) => {
+    await tx.run("SELECT pg_advisory_xact_lock(hashtext($1))", [`staff_attendance:${date}`]);
+    const rows = await tx.all(
+      `SELECT p.id, p.name, a.status, a."entryTime",
+              (COALESCE(p."fingerprintId", '') <> '' OR COALESCE(p."cardUid", '') <> '') AS enrolled
+         FROM staff p LEFT JOIN staff_attendance a ON a."staffId" = p.id AND a.date = $1
+        WHERE p.id = ANY($2)`,
+      [date, records.map((r) => r.staffId)]
+    );
+    const { save, conflicts: differing } = splitByBase(records, "staffId", new Map(rows.map((r) => [r.id, r])));
+    if (!save.length) return differing;
 
-  await db.run(
-    `INSERT INTO staff_attendance ("staffId", date, status, "entryTime", "exitTime")
-     VALUES ${valuePlaceholders.join(", ")}
-     ON CONFLICT ("staffId", date) DO UPDATE SET
-       status = EXCLUDED.status,
-       "entryTime" = COALESCE(EXCLUDED."entryTime", staff_attendance."entryTime"),
-       "exitTime" = COALESCE(EXCLUDED."exitTime", staff_attendance."exitTime")`,
-    params
-  );
+    const valuePlaceholders = [];
+    const params = [];
+    save.forEach((r, i) => {
+      const base = i * 5;
+      valuePlaceholders.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5})`);
+      params.push(r.staffId, date, r.status, r.entryTime || null, r.exitTime || null);
+    });
+
+    await tx.run(
+      `INSERT INTO staff_attendance ("staffId", date, status, "entryTime", "exitTime")
+       VALUES ${valuePlaceholders.join(", ")}
+       ON CONFLICT ("staffId", date) DO UPDATE SET
+         status = EXCLUDED.status,
+         "entryTime" = COALESCE(EXCLUDED."entryTime", staff_attendance."entryTime"),
+         "exitTime" = COALESCE(EXCLUDED."exitTime", staff_attendance."exitTime")`,
+      params
+    );
+    return differing;
+  });
+  const savedCount = records.length - conflicts.length;
   await recordAudit({
     action: "staffAttendance.saved",
     actor: req.user,
     entityType: "staffAttendance",
-    label: `Saved staff attendance for ${date} (${records.length} staff)`,
-    details: { date, count: records.length },
+    label: `Saved staff attendance for ${date} (${savedCount} staff)`,
+    details: { date, count: savedCount, conflicts: conflicts.length },
   });
-  res.json({ ok: true, date });
+  res.json({ ok: true, date, conflicts });
 }));
 
 module.exports = router;

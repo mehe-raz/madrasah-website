@@ -2,9 +2,10 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { requirePermission } = require("../middleware/rbac");
-const { recordAudit } = require("../lib/auditLog");
+const { recordAudit, lastActorName } = require("../lib/auditLog");
 const { deleteToBin } = require("../lib/recycleBin");
 const { idempotent } = require("../middleware/idempotency");
+const { looksLikeSameStudent } = require("../lib/similarStudent");
 const { findEditConflicts, conflictMessage, splitBase } = require("../lib/editConflict");
 const { isUniqueViolation } = require("../pg");
 const PDFDocument = require("pdfkit");
@@ -360,6 +361,22 @@ router.post("/", idempotent(async (req, res) => {
   const duplicate = await duplicateError(student);
   if (duplicate) return res.status(409).json({ error: duplicate });
 
+  // Looks like a child we already have: ask, never refuse for good (twins and
+  // namesakes exist). The answer comes back as confirmDuplicate.
+  if (req.body.confirmDuplicate !== true) {
+    const known = await db.all(
+      `SELECT id, name, roll, class, status, "fatherName", "fatherMobile", "motherMobile", "guardianMobile", phone FROM students`
+    );
+    const matches = known
+      .filter((s) => looksLikeSameStudent(s, student))
+      .slice(0, 5)
+      .map((s) => ({ id: s.id, name: s.name, roll: s.roll, class: s.class, fatherName: s.fatherName || "" }));
+    if (matches.length) {
+      const list = matches.map((m) => `${m.name} (রোল ${m.roll || "নেই"})`).join(", ");
+      return res.status(409).json({ error: `সম্ভবত এই ছাত্র আগেই ভর্তি আছে: ${list}`, code: "possible_duplicate", matches });
+    }
+  }
+
   const columns = INSERT_COLUMNS.map(([column]) => column).join(", ");
   const placeholders = INSERT_COLUMNS.map((_, i) => `$${i + 1}`).join(", ");
 
@@ -393,7 +410,9 @@ router.patch("/:id", idempotent(async (req, res) => {
   // Offline edits carry `_base` (what the phone saw): see lib/editConflict.js.
   const { base, rest: changes } = splitBase(req.body);
   const conflicts = findEditConflicts(existing, changes, base);
-  if (conflicts.length) return res.status(409).json({ error: conflictMessage(conflicts), conflicts });
+  if (conflicts.length) {
+    return res.status(409).json({ error: conflictMessage(conflicts), conflicts, by: await lastActorName("student", existing.id) });
+  }
   const updated = admissionFromBody(changes, existing);
 
   const errors = validateAdmission(updated);

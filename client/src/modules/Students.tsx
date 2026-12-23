@@ -6,7 +6,9 @@ import { Badge } from "../components/Badge";
 import { ScanEnrollButton } from "../components/ScanEnrollModal";
 import { Button, Card, ClassCascadeSelect, Field, Input, ReadonlyValue, Select, Textarea } from "../components/ui";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { api } from "../lib/api";
+import { useChoice } from "../components/ChoiceDialog";
+import { ConflictError, api } from "../lib/api";
+import { describeMismatch } from "../lib/syncPolicy";
 import { classTreeLabel, deptFilterOptions, findClassTreePath } from "../lib/classTree";
 import { fmt } from "../lib/fmt";
 import { deptCodeFromTreeTopLevel, deptLabel, typeLabel } from "../lib/labels";
@@ -190,6 +192,7 @@ function readFile(file: File, t: Dict, imageOnly = false): Promise<string> {
 }
 
 export function Students() {
+  const { ask, dialog } = useChoice();
   const { t, tr, classTree } = useAppSettings();
   const { user: authUser } = useAuth();
   const isMobile = useMediaQuery("(max-width: 768px)");
@@ -399,17 +402,47 @@ export function Students() {
     setQueuedMessage("");
     if (Object.keys(nextErrors).length) return;
 
-    const printWindow = window.open("", "_blank", "width=980,height=760");
+    const openPrint = () => window.open("", "_blank", "width=980,height=760");
+    let printWindow = openPrint();
+    // Any question must be answered on this page, so the blank print window
+    // closes first and opens again right after the answer.
+    const askHere = async (question: Parameters<typeof ask>[0]) => {
+      if (printWindow && !printWindow.closed) printWindow.close();
+      const yes = await ask(question);
+      if (yes) printWindow = openPrint();
+      return yes;
+    };
     setSaving(true);
     try {
       const payload = { ...form, studentPhoto: form.documents.studentPhoto || form.studentPhoto || "" };
       if (editing) {
-        const result = await api.updateStudentOrQueue(
+        const send = (keepMine: boolean) => api.updateStudentOrQueue(
           editing.id,
           payload,
           normalizeStudent(editing) as unknown as Record<string, unknown>,
-          editing as unknown as Record<string, unknown>
+          editing as unknown as Record<string, unknown>,
+          keepMine
         );
+        let result;
+        try {
+          result = await send(false);
+        } catch (e) {
+          if (!(e instanceof ConflictError) || !e.mismatches.length) throw e;
+          const mine = await askHere({
+            title: t.duplicates.differTitle,
+            message: [t.duplicates.editDiffer, e.by && t.duplicates.by.replace("{name}", e.by)].filter(Boolean).join(" "),
+            lines: e.mismatches.map((m) => describeMismatch(m, t.duplicates)),
+            yes: t.duplicates.keepMine,
+            no: t.duplicates.keepTheirs,
+          });
+          if (!mine) {
+            // Reopen with what is saved now, so other changes can be made on top of it.
+            await startEdit(editing);
+            setMessage(t.duplicates.keptTheirs);
+            return;
+          }
+          result = await send(true);
+        }
         if (result.queued || !result.data) {
           // No connection: the change waits in the outbox (see SyncCenter).
           if (printWindow && !printWindow.closed) printWindow.close();
@@ -432,7 +465,30 @@ export function Students() {
       // roll/admission number at sync time, so a queued entry has nothing
       // to print yet — the popup opened above (needed synchronously, before
       // any await, so browsers don't block it as a popup) is closed unused.
-      const result = await api.createStudentOrQueue(payload);
+      let result;
+      try {
+        result = await api.createStudentOrQueue(payload);
+      } catch (e) {
+        if (!(e instanceof ConflictError) || e.code !== "possible_duplicate") throw e;
+        const different = await askHere({
+          title: t.duplicates.studentTitle,
+          message: t.duplicates.studentAsk,
+          lines: e.matches.map((m) =>
+            t.duplicates.studentLine
+              .replace("{name}", m.name)
+              .replace("{roll}", m.roll || "—")
+              .replace("{class}", classTreeLabel(classTree, m.class))
+              .replace("{father}", m.fatherName || "—")
+          ),
+          yes: t.duplicates.studentYes,
+          no: t.duplicates.studentNo,
+        });
+        if (!different) {
+          setMessage(t.duplicates.studentSkipped);
+          return;
+        }
+        result = await api.createStudentOrQueue({ ...payload, confirmDuplicate: true });
+      }
       if (result.queued) {
         if (printWindow && !printWindow.closed) printWindow.close();
         loadPendingAdmissions();
@@ -655,6 +711,7 @@ export function Students() {
 
   return (
     <div>
+      {dialog}
       <div className="page-header">
         <div>
           <h2 className="page-header__title">{t.students.admissionTitle}</h2>

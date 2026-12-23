@@ -175,7 +175,7 @@ router.post("/subject-batch", validate(resultSubjectBatchSchema), idempotent(asy
     if (req.teacherClasses && !req.teacherClasses.includes(req.body.class)) {
       return res.status(403).json({ error: OUT_OF_SCOPE_ERROR });
     }
-    const { updated, skipped } = await saveSubjectForClass(req.body);
+    const { updated, skipped, conflicts } = await saveSubjectForClass(req.body);
     await recordAudit({
       action: "result.subjectBatchSaved",
       actor: req.user,
@@ -190,9 +190,10 @@ router.post("/subject-batch", validate(resultSubjectBatchSchema), idempotent(asy
         fullMarks: req.body.fullMarks,
         studentCount: updated.length,
         skipped,
+        conflicts: conflicts.length,
       },
     });
-    res.status(200).json({ updated, skipped });
+    res.status(200).json({ updated, skipped, conflicts });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message || "Save failed" });
   }

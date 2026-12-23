@@ -83,11 +83,11 @@ import type {
   CameraEvent,
 } from "../types";
 import { cacheGetResponse, getCachedGetResponse } from "./offlineCache";
-import { enqueueOutboxEntry, findPendingEdit, removeOutboxEntry, removeSupersededEntries } from "./offlineDb";
+import { enqueueOutboxEntry, findPendingEntries, removeOutboxEntry, removeSupersededEntries } from "./offlineDb";
 import { isServerDown, noteDataChanged } from "./offlineFallback";
 import { noteFreshRead, noteStaleRead } from "./staleData";
 import { todayInDhaka } from "./dhakaDate";
-import { PARA_PATH, diffForEdit, isEditRequest, mergeEditBodies } from "./syncPolicy";
+import { diffForEdit, mergeQueued, mismatchesIn, sortOldestFirst, type Mismatch } from "./syncPolicy";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -126,6 +126,24 @@ export class NetworkError extends Error {
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause));
     this.name = "NetworkError";
+  }
+}
+
+/** 409: the server has the same thing already, or something else than what was on screen. Nothing was saved. */
+export class ConflictError extends Error {
+  readonly code?: string;
+  readonly mismatches: Mismatch[];
+  /** Who saved the other one, when known. */
+  readonly by: string;
+  /** Students that look like the one being admitted. */
+  readonly matches: { id: number; name: string; roll: string; class: string; fatherName: string }[];
+  constructor(body: { error?: string; code?: string; by?: string; matches?: ConflictError["matches"] }) {
+    super(body.error || "HTTP 409");
+    this.name = "ConflictError";
+    this.code = body.code;
+    this.mismatches = mismatchesIn(body);
+    this.by = body.by || "";
+    this.matches = body.matches ?? [];
   }
 }
 
@@ -206,6 +224,7 @@ async function send<T>(path: string, options?: RequestInit & { clientRequestId?:
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     if (isServerDown(res.status, err.error)) return unreachable(new Error(`HTTP ${res.status}`));
+    if (res.status === 409 && (err.conflicts || err.code)) throw new ConflictError(err);
     throw new Error(err.error || `HTTP ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
@@ -283,17 +302,16 @@ async function requestOrQueue<T>(
     if (!(e instanceof NetworkError)) throw e;
     if (!OFFLINE_QUEUE_ENABLED) throw e;
     let stored = queuedBody;
-    if (isEditRequest(path, method)) {
-      // A second offline edit of the same record joins the unsent first one.
-      const earlier = await findPendingEdit(path, method).catch(() => undefined);
-      if (earlier) {
-        stored = mergeEditBodies(earlier.body, queuedBody);
-        await removeOutboxEntry(earlier.clientRequestId);
-      }
+    // A second offline save of the same thing joins the unsent first one.
+    const joined: string[] = [];
+    for (const earlier of sortOldestFirst(await findPendingEntries(path, method).catch(() => []))) {
+      const merged = mergeQueued(path, method, earlier.body, stored);
+      if (!merged) continue;
+      stored = merged;
+      joined.push(earlier.clientRequestId);
     }
     await enqueueOutboxEntry({ clientRequestId, path, method, body: stored });
-    // Only the latest para count matters; drop the taps before it.
-    if (PARA_PATH.test(path)) await removeSupersededEntries(path, queuedBody, startedAt).catch(() => {});
+    for (const id of joined) await removeOutboxEntry(id);
     return { data: null, queued: true };
   }
 }
@@ -414,13 +432,12 @@ export const api = {
   // server/src/routes/students.js and offlineSync.ts's 4xx handling, which
   // keeps a 409'd entry around as "failed" for modules/Students.tsx's
   // review panel instead of discarding it.
-  createStudentOrQueue: (body: Partial<Student>) => requestOrQueue<Student>("/students", "POST", body),
+  createStudentOrQueue: (body: Partial<Student> & { confirmDuplicate?: boolean }) => requestOrQueue<Student>("/students", "POST", body),
 
   updateStudent: (id: number, body: Partial<Student>) =>
     request<Student>(`/students/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
-  // Offline step 4: a student edit that can wait for a connection. Online it
-  // sends the whole form as before. Offline it queues only the changed fields
+  // A student edit, online or waiting for a connection: only the changed fields
   // plus their old values (`_base`), so the server can refuse the edit if
   // someone else changed the same field meanwhile (server/src/lib/editConflict.js).
   // shown = what the form displayed for the untouched record, original = the
@@ -429,10 +446,11 @@ export const api = {
     id: number,
     body: Partial<Student>,
     shown: Record<string, unknown>,
-    original: Record<string, unknown>
+    original: Record<string, unknown>,
+    keepMine = false
   ) => {
     const { changes, base } = diffForEdit(shown, body as Record<string, unknown>, original);
-    return requestOrQueue<Student>(`/students/${id}`, "PATCH", body, { ...changes, _base: base });
+    return requestOrQueue<Student>(`/students/${id}`, "PATCH", keepMine ? changes : { ...changes, _base: base });
   },
 
   uploadStudentDocuments: (id: number, documents: NonNullable<Student["documents"]>) =>
@@ -489,8 +507,9 @@ export const api = {
     return request<AttendanceResponse>(`/attendance${q ? `?${q}` : ""}`);
   },
 
-  saveAttendance: (records: { studentId: number; status: string; entryTime?: string; exitTime?: string }[], date?: string) =>
-    requestOrQueue<{ ok: boolean; date?: string }>("/attendance", "POST", { date, records }),
+  // Only the changed rows, each with `base` = what the sheet showed before.
+  saveAttendance: (records: { studentId: number; status: string; base?: string; entryTime?: string; exitTime?: string }[], date?: string) =>
+    requestOrQueue<{ ok: boolean; date?: string; conflicts?: Mismatch[] }>("/attendance", "POST", { date, records }),
 
   // docs/STAFF_ATTENDANCE_PLAN.md, Phase 6 — daily staff attendance,
   // structurally identical to getAttendance/saveAttendance above (same
@@ -501,8 +520,8 @@ export const api = {
     return request<StaffAttendanceResponse>(`/staff-attendance${qs}`);
   },
 
-  saveStaffAttendance: (records: { staffId: number; status: string; entryTime?: string; exitTime?: string }[], date?: string) =>
-    requestOrQueue<{ ok: boolean; date?: string }>("/staff-attendance", "POST", { date, records }),
+  saveStaffAttendance: (records: { staffId: number; status: string; base?: string; entryTime?: string; exitTime?: string }[], date?: string) =>
+    requestOrQueue<{ ok: boolean; date?: string; conflicts?: Mismatch[] }>("/staff-attendance", "POST", { date, records }),
 
   getPayments: () => request<Payment[]>("/payments"),
 
@@ -522,7 +541,7 @@ export const api = {
   // and later re-fetches — server/src/routes/payments.js decides at sync
   // time whether the payment is safe to auto-process or needs Super
   // Admin/Admin review (see its isConflict check).
-  createPaymentOrQueue: (body: { studentId: number; amount: number; method: string }) =>
+  createPaymentOrQueue: (body: { studentId: number; amount: number; method: string; confirmDuplicate?: boolean }) =>
     requestOrQueue<Payment>("/payments", "POST", body),
 
   getMonthlyFee: () => request<{ enabled: boolean; startMonth: string }>("/payments/monthly-fee"),
@@ -684,8 +703,8 @@ export const api = {
       body: JSON.stringify({ sabaq }),
     }),
 
-  updateParaOrQueue: (studentId: number, para: number) =>
-    requestOrQueue<Student>(`/hifz/${studentId}/para`, "PATCH", { para }),
+  updateParaOrQueue: (studentId: number, para: number, shown?: number) =>
+    requestOrQueue<Student>(`/hifz/${studentId}/para`, "PATCH", shown === undefined ? { para } : { para, _base: { para: shown } }),
 
   saveSabaqOrQueue: (studentId: number, sabaq: string) =>
     requestOrQueue<unknown>(`/hifz/${studentId}/sabaq`, "POST", { sabaq }, { sabaq, date: todayInDhaka() }),
@@ -742,6 +761,8 @@ export const api = {
     subjectName: string;
     fullMarks: number;
     entries: { studentId: number; marks: number }[];
+    /** true: marks that differ from saved ones come back in `conflicts` instead of being overwritten. */
+    checkExisting: boolean;
   }) => requestOrQueue<ResultSubjectBatchResponse>("/results/subject-batch", "POST", body),
 
   setResultPublished: (id: number, published: boolean) =>
@@ -1085,10 +1106,11 @@ export const api = {
   updateStaffOrQueue: (
     id: number,
     body: StaffUpdateBody,
-    original: Record<string, unknown>
+    original: Record<string, unknown>,
+    keepMine = false
   ) => {
     const { changes, base } = diffForEdit(original, body as Record<string, unknown>, original);
-    return requestOrQueue<Staff>(`/staff/${id}`, "PATCH", body, { ...changes, _base: base });
+    return requestOrQueue<Staff>(`/staff/${id}`, "PATCH", keepMine ? changes : { ...changes, _base: base });
   },
 
   updateStaff: (

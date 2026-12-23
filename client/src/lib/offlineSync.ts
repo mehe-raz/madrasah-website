@@ -7,13 +7,14 @@
  */
 import {
   getUnsentOutboxEntries,
+  keepOnlyMismatches,
   removeOutboxEntry,
   removeSupersededEntries,
   updateOutboxEntryStatus,
 } from "./offlineDb";
 import { noteDataChanged } from "./offlineFallback";
 import { getOfflineOwner } from "./offlineSession";
-import { bodyToSend, classifyResponse, skippedCount } from "./syncPolicy";
+import { bodyToSend, classifyResponse, mismatchesIn, skippedCount } from "./syncPolicy";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -79,6 +80,14 @@ async function sendAll(): Promise<FlushResult> {
         await updateOutboxEntryStatus(entry.clientRequestId, "failed", `${skipped} জন শিক্ষার্থীর নম্বর সেভ হয়নি`, res.status);
         continue;
       }
+      const mismatches = mismatchesIn(body);
+      if (outcome === "synced" && mismatches.length) {
+        // The rest is saved; these people already had something else.
+        failed += 1;
+        await keepOnlyMismatches(entry.clientRequestId, mismatches, `${mismatches.length} জনের তথ্য অন্য কেউ আলাদা দিয়েছেন`);
+        noteDataChanged(entry.path);
+        continue;
+      }
       if (outcome === "synced") {
         await removeOutboxEntry(entry.clientRequestId);
         await removeSupersededEntries(entry.path, entry.body, entry.createdAt);
@@ -91,7 +100,8 @@ async function sendAll(): Promise<FlushResult> {
         entry.clientRequestId,
         outcome === "failed" ? "failed" : "pending",
         message,
-        res.status
+        res.status,
+        { mismatches, code: (body as { code?: string }).code }
       );
       if (outcome === "stop") break;
     } catch (e) {

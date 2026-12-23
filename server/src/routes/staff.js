@@ -14,7 +14,7 @@
 const express = require("express");
 const db = require("../db");
 const { requirePermission } = require("../middleware/rbac");
-const { recordAudit } = require("../lib/auditLog");
+const { recordAudit, lastActorName } = require("../lib/auditLog");
 const { staffCreateSchema, staffUpdateSchema } = require("../lib/staffSchemas");
 const { validate } = require("../middleware/validate");
 const { idempotent } = require("../middleware/idempotency");
@@ -170,7 +170,9 @@ router.patch("/:id", validate(staffUpdateSchema), idempotent(async (req, res) =>
   // Offline edits carry `_base` (what the phone saw): see lib/editConflict.js.
   const { base, rest: changes } = splitBase(req.body);
   const conflicts = findEditConflicts(existing, changes, base);
-  if (conflicts.length) return res.status(409).json({ error: conflictMessage(conflicts), conflicts });
+  if (conflicts.length) {
+    return res.status(409).json({ error: conflictMessage(conflicts), conflicts, by: await lastActorName("staff", existing.id) });
+  }
 
   const { name, phone, designation, class: cls, joiningDate, note, userId, status, fingerprintId, cardUid, shiftId } = changes;
 

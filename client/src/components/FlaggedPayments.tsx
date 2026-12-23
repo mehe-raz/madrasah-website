@@ -6,7 +6,7 @@ import { fmt } from "../lib/fmt";
 import type { Payment } from "../types";
 import { Button } from "./ui/Button";
 
-/** Fees taken for a due that was already 0 (usually two phones offline): an admin accepts or cancels each. */
+/** Fees that look taken twice (due already 0, or the same amount twice in a day): an admin accepts or cancels each. */
 export function FlaggedPayments({ onResolved }: { onResolved: () => void }) {
   const { t } = useAppSettings();
   const { user } = useAuth();
@@ -43,6 +43,7 @@ export function FlaggedPayments({ onResolved }: { onResolved: () => void }) {
           <span className="table-pagination__info">
             {fmt(p.amount)} — {p.receipt} ({p.date})
           </span>
+          {p.flagReason && <span className="table-pagination__info">{p.flagReason}</span>}
           <Button variant="teal" onClick={() => void resolve(p.id, "confirm")}>{t.fees.confirmFlag}</Button>
           <Button variant="rose" onClick={() => void resolve(p.id, "void")}>{t.fees.voidFlag}</Button>
         </div>

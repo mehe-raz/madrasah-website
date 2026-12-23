@@ -3,7 +3,7 @@ const db = require("../db");
 const { requirePermission } = require("../middleware/rbac");
 const { requirePlanFeature } = require("../middleware/planGate");
 const { nextReceipt } = require("../lib/receiptCounter");
-const { recordAudit } = require("../lib/auditLog");
+const { recordAudit, lastActorName } = require("../lib/auditLog");
 const { idempotent } = require("../middleware/idempotency");
 const { isApprovalRole } = require("../lib/deleteRequests");
 const { createNotification } = require("../lib/notifications");
@@ -97,6 +97,7 @@ router.post("/", idempotent(async (req, res) => {
   const today = bdDate();
   // A fee queued offline carries the day it was collected.
   const date = queuedPaymentDate(req.body.date, today);
+  const wasQueued = req.body.date !== undefined;
 
   // Offline-first Phase 5: a queued payment (see client/src/lib/offlineDb.ts)
   // can reach the server well after it was collected, so by sync time
@@ -129,11 +130,26 @@ router.post("/", idempotent(async (req, res) => {
       if (!student) throw httpError(404, "Student not found");
 
       const currentDue = Number(student.due || 0);
-      const { isConflict, newDue, status } = computePaymentOutcome(currentDue, payAmount);
+      // Same student, day and amount again: usually two people took the same fee.
+      const twin = req.body.confirmDuplicate === true ? null : await tx.get(
+        `SELECT id, receipt FROM payments
+          WHERE "studentId" = $1 AND amount = $2 AND date = $3 AND status <> 'Voided' ORDER BY id DESC LIMIT 1`,
+        [studentId, payAmount, date]
+      );
+      const expected = computePaymentOutcome(currentDue, payAmount);
+      // Someone is at the counter: ask them. A fee queued offline was already
+      // taken, so it is kept and an admin decides (like due already 0).
+      if (twin && !expected.isConflict && !wasQueued) {
+        throw Object.assign(httpError(409, `আজ এই ছাত্রের ৳${payAmount} একবার জমা হয়েছে (রসিদ ${twin.receipt})`), { twin });
+      }
+      const isConflict = expected.isConflict || !!twin;
+      const status = isConflict ? "Flagged" : expected.status;
       if (!isConflict && isOverpayment(currentDue, payAmount)) {
         throw httpError(400, overpaymentMessage(currentDue));
       }
-      const flagReason = isConflict
+      const flagReason = twin
+        ? `একই দিনে এই শিক্ষার্থীর ৳${payAmount} আগেও জমা হয়েছে (রসিদ ${twin.receipt}) — সম্ভবত দুইজন একই বেতন লিখেছেন।`
+        : isConflict
         ? `এই শিক্ষার্থীর বকেয়া ইতিমধ্যে ০, কিন্তু ৳${payAmount} এর আরেকটি পেমেন্ট এসেছে — সম্ভবত অফলাইনে দুইজন একই বেতন নিয়েছেন।`
         : null;
 
@@ -169,6 +185,9 @@ router.post("/", idempotent(async (req, res) => {
       return { insertId: result.insertId, payment, isConflict };
     });
   } catch (err) {
+    if (err?.twin) {
+      return res.status(409).json({ error: err.message, code: "duplicate_payment", by: await lastActorName("payment", err.twin.id) });
+    }
     if (err?.httpStatus) return res.status(err.httpStatus).json({ error: err.message });
     throw err;
   }
@@ -180,7 +199,7 @@ router.post("/", idempotent(async (req, res) => {
     entityType: "payment",
     entityId: insertId,
     label: isConflict
-      ? `Flagged payment ৳${payment.amount} from ${payment.student} (Roll ${payment.roll}) — due already 0`
+      ? `Flagged payment ৳${payment.amount} from ${payment.student} (Roll ${payment.roll}) — ${payment.flagReason}`
       : `Payment ৳${payment.amount} from ${payment.student} (Roll ${payment.roll})`,
     details: { studentId: payment.studentId, amount: payment.amount, method: payment.method, receipt: payment.receipt, status: payment.status },
   });
@@ -189,7 +208,7 @@ router.post("/", idempotent(async (req, res) => {
     await createNotification({
       type: "payment-flagged",
       title: "একটি পেমেন্ট পর্যালোচনা প্রয়োজন",
-      body: `${payment.student} (রোল ${payment.roll}) — ৳${payment.amount}, বকেয়া ইতিমধ্যে শূন্য ছিল`,
+      body: `${payment.student} (রোল ${payment.roll}) — ${payment.flagReason}`,
       entityType: "payment",
       entityId: insertId,
       link: "/income",

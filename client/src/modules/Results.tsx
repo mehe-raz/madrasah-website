@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { SkeletonCardList } from "../components/Skeleton";
+import { useChoice } from "../components/ChoiceDialog";
 import { api } from "../lib/api";
+import { describeMismatch } from "../lib/syncPolicy";
 import { useAppSettings } from "../context/AppSettingsContext";
 import { classTreeLabel, classTreeLeafLabel, findClassTreePath } from "../lib/classTree";
 import { C } from "../theme/colors";
@@ -12,6 +14,7 @@ import type { ResultStudentOption, StudentResult } from "../types";
 const CUSTOM_SUBJECT = "__custom__";
 
 export function Results() {
+  const { ask, dialog } = useChoice();
   const { t, lang, classTree } = useAppSettings();
 
   const [classes, setClasses] = useState<string[]>([]);
@@ -130,14 +133,30 @@ export function Results() {
     setSavedMsg("");
     setError("");
     try {
-      const { data: res } = await api.saveResultSubjectBatchOrQueue({
+      const sheet = {
         class: selectedClass,
         examName: examType,
         year: year.trim(),
         subjectName: subjectName.trim(),
         fullMarks: Number(subjectFullMarks),
-        entries,
-      });
+      };
+      let { data: res } = await api.saveResultSubjectBatchOrQueue({ ...sheet, entries, checkExisting: true });
+      const differ = res?.conflicts ?? [];
+      let keptTheirs = false;
+      if (differ.length) {
+        const mine = await ask({
+          title: t.duplicates.differTitle,
+          message: t.duplicates.marksDiffer.replace("{count}", String(differ.length)),
+          lines: differ.map((m) => describeMismatch(m, t.duplicates)),
+          yes: t.duplicates.keepMine,
+          no: t.duplicates.keepTheirs,
+        });
+        const ids = new Set(differ.map((m) => m.id));
+        if (mine) {
+          const again = await api.saveResultSubjectBatchOrQueue({ ...sheet, entries: entries.filter((x) => ids.has(x.studentId)), checkExisting: false });
+          res = again.data && { ...again.data, skipped: [...(res?.skipped ?? []), ...again.data.skipped] };
+        } else keptTheirs = true;
+      }
       setSubjectName("");
       setSubjectFullMarks("100");
       setMarksById({});
@@ -148,7 +167,9 @@ export function Results() {
       setSavedMsg(
         res.skipped.length
           ? `${t.results.addSubjectBatchSaved} — ${t.results.addSubjectBatchSkipped.replace("{count}", String(res.skipped.length))}`
-          : t.results.addSubjectBatchSaved,
+          : keptTheirs
+            ? `${t.results.addSubjectBatchSaved} — ${t.duplicates.keptTheirs}`
+            : t.results.addSubjectBatchSaved,
       );
       window.setTimeout(() => setSavedMsg(""), 3000);
       refreshList(selectedClass);
@@ -245,6 +266,7 @@ export function Results() {
 
   return (
     <div>
+      {dialog}
       <div className="page-header">
         <h2 className="page-header__title">{t.results.title}</h2>
       </div>

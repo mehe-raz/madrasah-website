@@ -296,7 +296,7 @@ async function upsertResult(input) {
 // A studentId that doesn't resolve to a real student is skipped (not a hard
 // failure) — one bad id in a 40-student class shouldn't block saving the
 // other 39, but the caller does need to know it happened, hence `skipped`.
-async function saveSubjectForClass({ class: classroom, examName, year, subjectName, fullMarks, entries }) {
+async function saveSubjectForClass({ class: classroom, examName, year, subjectName, fullMarks, entries, checkExisting }) {
   const cls = cleanText(classroom, 60);
   const exam = cleanText(examName, 80);
   const yr = cleanText(year, 4);
@@ -310,6 +310,7 @@ async function saveSubjectForClass({ class: classroom, examName, year, subjectNa
 
   const updated = [];
   const skipped = [];
+  const conflicts = [];
   for (const entry of Array.isArray(entries) ? entries : []) {
     const studentId = Number(entry && entry.studentId);
     if (!studentId) {
@@ -335,13 +336,19 @@ async function saveSubjectForClass({ class: classroom, examName, year, subjectNa
     // sanitizeSubjects() below, applied here too so a mark typed above the
     // পূর্ণমান (full marks) never gets merged into the student's subject list.
     const marks = Math.min(Math.max(0, Number(entry.marks) || 0), full);
+    // Another teacher (or an earlier save) already gave a different mark: a person decides.
+    const before = checkExisting && existingSubjects.find((s) => cleanText(s?.name, 60).toLowerCase() === subject.toLowerCase());
+    if (before && (Number(before.marks) !== marks || Number(before.fullMarks) !== full)) {
+      conflicts.push({ id: studentId, name: student.name, current: `${before.marks}/${before.fullMarks}`, yours: `${marks}/${full}` });
+      continue;
+    }
     const mergedSubjects = mergeSubjectIntoList(existingSubjects, { name: subject, marks, fullMarks: full });
 
     const row = await upsertResultRow({ student, examName: exam, year: yr, subjects: mergedSubjects });
     updated.push(row);
   }
 
-  return { updated, skipped };
+  return { updated, skipped, conflicts };
 }
 
 async function getResultById(id) {

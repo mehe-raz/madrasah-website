@@ -33,6 +33,8 @@ const ATTENDANCE_STATUSES = ["উপস্থিত", "অনুপস্থি�
 const attendanceRecordSchema = z.object({
   studentId: z.coerce.number().int().positive(),
   status: z.enum(ATTENDANCE_STATUSES),
+  // What the sheet showed before this change (lib/attendanceConflict.js).
+  base: z.string().trim().max(20).optional(),
   entryTime: z.string().trim().max(40).optional(),
   exitTime: z.string().trim().max(40).optional(),
 });
@@ -53,6 +55,7 @@ const attendanceSaveSchema = z.object({
 const staffAttendanceRecordSchema = z.object({
   staffId: z.coerce.number().int().positive(),
   status: z.enum(ATTENDANCE_STATUSES),
+  base: z.string().trim().max(20).optional(),
   entryTime: z.string().trim().max(40).optional(),
   exitTime: z.string().trim().max(40).optional(),
 });
@@ -64,6 +67,8 @@ const staffAttendanceSaveSchema = z.object({
 
 const hifzParaSchema = z.object({
   para: z.coerce.number().int().min(0).max(30, "পারা ০-৩০ এর মধ্যে হতে হবে"),
+  // What the screen showed before this change; missing = overwrite.
+  _base: z.object({ para: z.coerce.number() }).optional(),
 });
 
 const hifzSabaqSchema = z.object({

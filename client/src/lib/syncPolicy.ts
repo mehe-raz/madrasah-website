@@ -62,13 +62,14 @@ interface MarksBody {
   entries?: { studentId: number }[];
 }
 
+const marksKey = (m: MarksBody) =>
+  [m.class, m.examName, m.year, m.subjectName].map((v) => (v ?? "").trim().toLowerCase()).join("|");
+
 /** Same class, exam, year and subject, and no student of the old one missing. */
 function marksSuperseded(a: MarksBody | null, b: MarksBody | null): boolean {
   if (!a?.entries || !b?.entries) return false;
-  const key = (m: MarksBody) =>
-    [m.class, m.examName, m.year, m.subjectName].map((v) => (v ?? "").trim().toLowerCase()).join("|");
   const saved = new Set(b.entries.map((e) => e.studentId));
-  return key(a) === key(b) && a.entries.every((e) => saved.has(e.studentId));
+  return marksKey(a) === marksKey(b) && a.entries.every((e) => saved.has(e.studentId));
 }
 
 /** Students the server left out of an accepted marks batch. */
@@ -173,17 +174,79 @@ export function mergeEditBodies(older: unknown, newer: unknown): unknown {
 /** A queued edit the server refused because someone else changed the same field. */
 export function isEditConflict(entry: { path: string; method: string; lastStatus?: number; body: unknown }): boolean {
   return (
-    isEditRequest(entry.path, entry.method) &&
+    (isEditRequest(entry.path, entry.method) || PARA_PATH.test(entry.path)) &&
     entry.lastStatus === 409 &&
     !!(entry.body as EditBody | null)?._base
   );
 }
 
-/** "Keep mine": the same edit without the base check, so it overwrites. */
-export function withoutBase(body: unknown): unknown {
-  const { _base: _ignored, ...rest } = (body ?? {}) as EditBody;
+// ---------------------------------------------------------------------------
+// The same data entered twice, or differently, by two people
+// ---------------------------------------------------------------------------
+
+/** One person or field where the server has something else than what was sent. */
+export interface Mismatch {
+  /** Student/staff id; missing for a field of one record. */
+  id?: number;
+  name: string;
+  current: unknown;
+  yours: unknown;
+}
+
+/** The part of a sheet the server accepted but did not save, because it differs. */
+export function mismatchesIn(response: unknown): Mismatch[] {
+  const list = (response as { conflicts?: unknown } | null)?.conflicts;
+  return Array.isArray(list) ? (list as Mismatch[]) : [];
+}
+
+export function describeMismatch(m: Mismatch, words: { theirs: string; yours: string }): string {
+  const show = (v: unknown) => (v === "" || v == null ? "—" : typeof v === "object" ? "…" : String(v));
+  return `${m.name}: ${words.theirs} ${show(m.current)}, ${words.yours} ${show(m.yours)}`;
+}
+
+type Row = { studentId?: number; staffId?: number; base?: string; [k: string]: unknown };
+type SheetBody = { date?: string; records?: Row[]; entries?: Row[]; [k: string]: unknown };
+const rowId = (r: Row) => r.studentId ?? r.staffId;
+
+/** Of a sheet, only the rows of these people. */
+export function onlyRows(body: unknown, ids: number[]): unknown {
+  const b = (body ?? {}) as SheetBody;
+  const keep = (rows?: Row[]) => rows?.filter((r) => ids.includes(rowId(r) ?? -1));
+  return b.records ? { ...b, records: keep(b.records) } : { ...b, entries: keep(b.entries) };
+}
+
+/** "Mine is right": the same entry without its check, so the server takes it as it is. */
+export function forcedBody(path: string, method: string, body: unknown): unknown {
+  const b = (body ?? {}) as SheetBody & EditBody;
+  if (UPSERT_PATHS.includes(path)) return { ...b, records: b.records?.map(({ base: _b, ...r }) => (void _b, r)) };
+  if (path === MARKS_PATH) return { ...b, checkExisting: false };
+  if (method.toUpperCase() === "POST") return { ...b, confirmDuplicate: true };
+  const { _base: _ignored, ...rest } = b;
   void _ignored;
   return rest;
+}
+
+/**
+ * A second offline save joins the unsent first one when both are about the same
+ * thing (record, para count, attendance day, subject marks): newer values win,
+ * the OLDEST base is kept. Sent one after the other, the second would "conflict"
+ * with the first one's own change. null = not the same thing, keep both.
+ */
+export function mergeQueued(path: string, method: string, older: unknown, newer: unknown): unknown | null {
+  if (isEditRequest(path, method)) return mergeEditBodies(older, newer);
+  const a = (older ?? {}) as SheetBody & EditBody;
+  const b = (newer ?? {}) as SheetBody & EditBody;
+  if (PARA_PATH.test(path)) return { ...b, ...(a._base ? { _base: a._base } : {}) };
+  const isMarks = path === MARKS_PATH;
+  if (!isMarks && !UPSERT_PATHS.includes(path)) return null;
+  if (isMarks ? marksKey(a as MarksBody) !== marksKey(b as MarksBody) : a.date !== b.date) return null;
+  const key = isMarks ? "entries" : "records";
+  const rows = new Map((a[key] ?? []).map((r) => [rowId(r), r]));
+  for (const r of b[key] ?? []) {
+    const before = rows.get(rowId(r));
+    rows.set(rowId(r), before ? { ...before, ...r, ...(before.base !== undefined ? { base: before.base } : {}) } : r);
+  }
+  return { ...b, [key]: [...rows.values()] };
 }
 
 // ---------------------------------------------------------------------------

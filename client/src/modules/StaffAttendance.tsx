@@ -12,7 +12,9 @@ import { Badge } from "../components/Badge";
 import { SkeletonCardList } from "../components/Skeleton";
 import { Button, Card, Field, Input } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
+import { useChoice } from "../components/ChoiceDialog";
 import { api } from "../lib/api";
+import { describeMismatch } from "../lib/syncPolicy";
 import { isoToTimeInput, timeInputToIso } from "../lib/attendanceTime";
 import type { StaffAttendanceRow } from "../types";
 import { C } from "../theme/colors";
@@ -41,6 +43,9 @@ export function StaffAttendance() {
   // reasoning as modules/Attendance.tsx — see that file's comment.
   const [entryInputs, setEntryInputs] = useState<Record<number, string>>({});
   const [exitInputs, setExitInputs] = useState<Record<number, string>>({});
+  // Only rows that differ from the loaded sheet are sent; see modules/Attendance.tsx.
+  const [shown, setShown] = useState<Record<number, { att: string; entry: string; exit: string }>>({});
+  const { ask, dialog } = useChoice();
 
   const load = useCallback(() => {
     setLoading(true);
@@ -58,6 +63,7 @@ export function StaffAttendance() {
         });
         setEntryInputs(entries);
         setExitInputs(exits);
+        setShown(Object.fromEntries(res.staff.map((r) => [r.id, { att: r.att || "", entry: entries[r.id], exit: exits[r.id] }])));
       })
       .catch((err) => {
         setRows([]); // never another day's marks under this date
@@ -82,23 +88,51 @@ export function StaffAttendance() {
       setSaveError(c.markFirst);
       return;
     }
+    const changed = marked.filter((r) => {
+      const before = shown[r.id];
+      return !before || (r.att || "") !== before.att || (entryInputs[r.id] || "") !== before.entry || (exitInputs[r.id] || "") !== before.exit;
+    });
+    if (changed.length === 0) {
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+      return;
+    }
+    const records = changed.map((r) => {
+      const before = shown[r.id];
+      const time = (value: string | undefined, old: string | undefined) => (value && value !== old ? timeInputToIso(date, value) : undefined);
+      return {
+        staffId: r.id,
+        status: r.att || PRESENT,
+        base: before?.att ?? "",
+        entryTime: time(entryInputs[r.id], before?.entry),
+        exitTime: time(exitInputs[r.id], before?.exit),
+      };
+    });
     setSaving(true);
     setSaveError("");
     try {
-      const result = await api.saveStaffAttendance(
-        marked.map((r) => ({
-          staffId: r.id,
-          status: r.att || PRESENT,
-          entryTime: timeInputToIso(date, entryInputs[r.id] || ""),
-          exitTime: timeInputToIso(date, exitInputs[r.id] || ""),
-        })),
-        date
-      );
+      let result = await api.saveStaffAttendance(records, date);
+      const differ = result.data?.conflicts ?? [];
+      if (differ.length) {
+        const mine = await ask({
+          title: t.duplicates.differTitle,
+          message: t.duplicates.sheetDiffer.replace("{count}", String(differ.length)),
+          lines: differ.map((m) => describeMismatch(m, t.duplicates)),
+          yes: t.duplicates.keepMine,
+          no: t.duplicates.keepTheirs,
+        });
+        const ids = new Set(differ.map((m) => m.id));
+        if (mine) result = await api.saveStaffAttendance(records.filter((r) => ids.has(r.staffId)).map((r) => ({ ...r, base: undefined })), date);
+      }
       if (result.queued) {
         // Same reasoning as Attendance.tsx: nothing reached the server
         // yet, so reloading now would overwrite these selections with
         // stale server state — the outbox flushes on its own once the
         // connection returns.
+        setShown((prev) => ({
+          ...prev,
+          ...Object.fromEntries(changed.map((r) => [r.id, { att: r.att || "", entry: entryInputs[r.id] || "", exit: exitInputs[r.id] || "" }])),
+        }));
         setQueued(true);
         setTimeout(() => setQueued(false), 3000);
       } else {
@@ -117,6 +151,7 @@ export function StaffAttendance() {
 
   return (
     <div>
+      {dialog}
       <div className="page-header">
         <div>
           <h2 className="page-title">{c.title}</h2>

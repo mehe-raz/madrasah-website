@@ -70,6 +70,8 @@ const resultSubjectBatchSchema = z.object({
     )
     .min(1, "অন্তত একজন শিক্ষার্থীর নম্বর আবশ্যক")
     .max(200),
+  // Return marks that differ from saved ones instead of overwriting them.
+  checkExisting: z.boolean().optional(),
 });
 
 // Bulk publish/unpublish from the checkbox-select UI on the results screen —

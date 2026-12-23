@@ -1,3 +1,5 @@
+import type { Mismatch } from "../lib/syncPolicy";
+
 export interface Student {
   id: number;
   admissionNumber?: string;
@@ -702,6 +704,7 @@ export interface ExamCoverStudent {
 export interface ResultSubjectBatchResponse {
   updated: StudentResult[];
   skipped: number[];
+  conflicts?: Mismatch[];
 }
 
 // What the public Result Lookup page receives — same shape minus

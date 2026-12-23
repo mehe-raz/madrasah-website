@@ -8,6 +8,7 @@ const { validate } = require("../middleware/validate");
 const { hifzParaSchema, hifzSabaqSchema } = require("../lib/opsSchemas");
 const { idempotent } = require("../middleware/idempotency");
 const { bdDate } = require("../lib/bdTime");
+const { findEditConflicts, conflictMessage } = require("../lib/editConflict");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js.
@@ -25,6 +26,9 @@ router.patch("/:studentId/para", validate(hifzParaSchema), async (req, res) => {
   const student = await db.get("SELECT * FROM students WHERE id = $1", [req.params.studentId]);
   if (!student || student.dept !== "Hifz") return res.status(404).json({ error: "হিফজ শিক্ষার্থী পাওয়া যায়নি" });
   const clampedPara = para;
+  // Someone else moved the count after this screen was opened (lib/editConflict.js).
+  const conflicts = findEditConflicts(student, { para }, req.body._base);
+  if (conflicts.length) return res.status(409).json({ error: conflictMessage(conflicts), conflicts });
   await db.run("UPDATE students SET para = $1 WHERE id = $2", [clampedPara, student.id]);
   await recordAudit({
     action: "hifz.para_updated",

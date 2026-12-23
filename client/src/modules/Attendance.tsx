@@ -3,7 +3,9 @@ import { Badge } from "../components/Badge";
 import { Button, Card, Field, Input, Textarea } from "../components/ui";
 import { useAppSettings } from "../context/AppSettingsContext";
 import { useAuth } from "../context/AuthContext";
+import { useChoice } from "../components/ChoiceDialog";
 import { api } from "../lib/api";
+import { describeMismatch } from "../lib/syncPolicy";
 import { classTreeLabel, deptFilterOptions } from "../lib/classTree";
 import { deptLabel } from "../lib/labels";
 import { isoToTimeInput, timeInputToIso } from "../lib/attendanceTime";
@@ -44,6 +46,10 @@ export function Attendance() {
   // plain "HH:MM" string — see lib/attendanceTime.ts's isoToTimeInput.
   const [entryInputs, setEntryInputs] = useState<Record<number, string>>({});
   const [exitInputs, setExitInputs] = useState<Record<number, string>>({});
+  // The sheet as loaded (or as last saved): only rows that differ from it are
+  // sent, so two people on one sheet don't undo each other's marks.
+  const [shown, setShown] = useState<Record<number, { att: string; entry: string; exit: string }>>({});
+  const { ask, dialog } = useChoice();
 
   // docs/CONDITIONAL_REMINDERS_PLAN.md Phase 5 — manual "নির্বাচিত শিক্ষার্থী"
   // reminder flow. No new endpoint: this reuses the existing
@@ -152,6 +158,7 @@ export function Attendance() {
       });
       setEntryInputs(entries);
       setExitInputs(exits);
+      setShown(Object.fromEntries(res.students.map((s) => [s.id, { att: s.att || "", entry: entries[s.id], exit: exits[s.id] }])));
     }).catch(() => {
       // Never leave another day's marks on screen under this date.
       setAtt([]);
@@ -188,23 +195,51 @@ export function Attendance() {
       setError(t.attendance.markFirst);
       return;
     }
+    const changed = marked.filter((s) => {
+      const before = shown[s.id];
+      return !before || (s.att || "") !== before.att || (entryInputs[s.id] || "") !== before.entry || (exitInputs[s.id] || "") !== before.exit;
+    });
+    if (changed.length === 0) {
+      // Everything on screen is already saved.
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+      return;
+    }
+    const records = changed.map((s) => {
+      const before = shown[s.id];
+      const time = (value: string | undefined, old: string | undefined) => (value && value !== old ? timeInputToIso(date, value) : undefined);
+      return {
+        studentId: s.id,
+        status: s.att || "উপস্থিত",
+        base: before?.att ?? "",
+        entryTime: time(entryInputs[s.id], before?.entry),
+        exitTime: time(exitInputs[s.id], before?.exit),
+      };
+    });
     setSaving(true);
     setError("");
     try {
-      const result = await api.saveAttendance(
-        // Only rows someone actually marked (a status or a time) are saved.
-        marked.map((s) => ({
-          studentId: s.id,
-          status: s.att || "উপস্থিত",
-          entryTime: timeInputToIso(date, entryInputs[s.id] || ""),
-          exitTime: timeInputToIso(date, exitInputs[s.id] || ""),
-        })),
-        date
-      );
+      let result = await api.saveAttendance(records, date);
+      const differ = result.data?.conflicts ?? [];
+      if (differ.length) {
+        const mine = await ask({
+          title: t.duplicates.differTitle,
+          message: t.duplicates.sheetDiffer.replace("{count}", String(differ.length)),
+          lines: differ.map((m) => describeMismatch(m, t.duplicates)),
+          yes: t.duplicates.keepMine,
+          no: t.duplicates.keepTheirs,
+        });
+        const ids = new Set(differ.map((m) => m.id));
+        if (mine) result = await api.saveAttendance(records.filter((r) => ids.has(r.studentId)).map((r) => ({ ...r, base: undefined })), date);
+      }
       if (result.queued) {
         // Nothing actually reached the server yet — reloading now would
         // just overwrite these selections with the (stale) server state.
         // The outbox flushes automatically once the connection returns.
+        setShown((prev) => ({
+          ...prev,
+          ...Object.fromEntries(changed.map((s) => [s.id, { att: s.att || "", entry: entryInputs[s.id] || "", exit: exitInputs[s.id] || "" }])),
+        }));
         setQueued(true);
         setTimeout(() => setQueued(false), 3000);
       } else {
@@ -255,6 +290,7 @@ export function Attendance() {
 
   return (
     <div>
+      {dialog}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
         <div>
           <h2 style={{ fontSize: 22, fontWeight: 700, color: C.text }}>{t.attendance.title}</h2>

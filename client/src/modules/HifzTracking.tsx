@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { PARA_NAMES } from "../data/mockData";
-import { api } from "../lib/api";
+import { useChoice } from "../components/ChoiceDialog";
+import { ConflictError, api } from "../lib/api";
 import { getAllOutboxEntries } from "../lib/offlineDb";
-import { PARA_PATH, sortOldestFirst } from "../lib/syncPolicy";
+import { PARA_PATH, describeMismatch, sortOldestFirst } from "../lib/syncPolicy";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useAppSettings } from "../context/AppSettingsContext";
 import { classTreeLabel } from "../lib/classTree";
@@ -24,6 +25,7 @@ async function loadHifzStudents(): Promise<Student[]> {
 }
 
 export function HifzTracking() {
+  const { ask, dialog } = useChoice();
   const { t, classTree } = useAppSettings();
   const [hifzStudents, setHifzStudents] = useState<Student[]>([]);
   const [selected, setSelected] = useState<Student | null>(null);
@@ -65,7 +67,26 @@ export function HifzTracking() {
     setParaSaving(true);
     setParaError("");
     try {
-      const result = await api.updateParaOrQueue(selected.id, clamped);
+      let result;
+      try {
+        result = await api.updateParaOrQueue(selected.id, clamped, selected.para);
+      } catch (e) {
+        if (!(e instanceof ConflictError)) throw e;
+        const mine = await ask({
+          title: t.duplicates.differTitle,
+          message: t.duplicates.editDiffer,
+          lines: e.mismatches.map((m) => describeMismatch(m, t.duplicates)),
+          yes: t.duplicates.keepMine,
+          no: t.duplicates.keepTheirs,
+        });
+        if (!mine) {
+          const list = await loadHifzStudents();
+          setHifzStudents(list);
+          setSelected(list.find((s) => s.id === selected.id) ?? selected);
+          return;
+        }
+        result = await api.updateParaOrQueue(selected.id, clamped);
+      }
       const updated = result.data ?? { ...selected, para: clamped };
       setQueuedMessage(result.queued ? t.offline.queuedForSync : "");
       setSelected(updated);
@@ -101,6 +122,7 @@ export function HifzTracking() {
 
   return (
     <div>
+      {dialog}
       <h2 style={{ fontSize: 22, fontWeight: 700, color: C.text, marginBottom: 20 }}>{t.hifz.title}</h2>
       {queuedMessage && <div className="alert alert--amber">{queuedMessage}</div>}
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "260px 1fr", gap: 20 }}>

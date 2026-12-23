@@ -9,7 +9,8 @@ import { Button } from "../components/ui/Button";
 import { useAppSettings, useLanguage } from "../context/AppSettingsContext";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FlaggedPayments } from "../components/FlaggedPayments";
-import { api } from "../lib/api";
+import { useChoice } from "../components/ChoiceDialog";
+import { ConflictError, api } from "../lib/api";
 import { classTreeLeafLabel } from "../lib/classTree";
 import { todayInDhaka } from "../lib/dhakaDate";
 import { fmt } from "../lib/fmt";
@@ -20,6 +21,7 @@ import type { IncomeEntry, Payment, Student } from "../types";
 const METHODS = ["Cash", "bKash", "Nagad", "Bank"];
 
 export function Income() {
+  const { ask, dialog } = useChoice();
   const { t, classTree } = useAppSettings();
   const isMobile = useMediaQuery("(max-width: 768px)");
   const { tr } = useLanguage();
@@ -213,7 +215,26 @@ export function Income() {
     try {
       // /payments, not /income: it can be queued offline, and a fee for a due
       // that is already 0 goes to the admin's review list instead of being lost.
-      const { data: entry } = await api.createPaymentOrQueue({ studentId: student.id, amount, method: studentForm.method });
+      const fee = { studentId: student.id, amount, method: studentForm.method };
+      let saved;
+      try {
+        saved = await api.createPaymentOrQueue(fee);
+      } catch (e) {
+        if (!(e instanceof ConflictError) || e.code !== "duplicate_payment") throw e;
+        // The same amount was taken from this student today, maybe by someone else.
+        const separate = await ask({
+          title: t.duplicates.feeTitle,
+          message: [`${student.name}: ${e.message}।`, e.by && t.duplicates.by.replace("{name}", e.by), t.duplicates.feeAsk].filter(Boolean).join(" "),
+          yes: t.duplicates.feeYes,
+          no: t.duplicates.feeNo,
+        });
+        if (!separate) {
+          setMsg(t.duplicates.feeSkipped);
+          return;
+        }
+        saved = await api.createPaymentOrQueue({ ...fee, confirmDuplicate: true });
+      }
+      const { data: entry } = saved;
       setStudentForm({ ...studentForm, studentId: 0, amount: "" });
       setSelectedStudent(null);
       setWaitingFee(0);
@@ -306,6 +327,7 @@ export function Income() {
   };
   return (
     <div>
+      {dialog}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
         <h2 style={{ fontSize: 22, fontWeight: 700, color: C.text, margin: 0 }}>{t.income.title}</h2>
         <Button variant="amber" disabled={sendingReminders} onClick={handleSendDueReminders}>

@@ -16,7 +16,9 @@ import { ScanEnrollButton } from "../components/ScanEnrollModal";
 import { SkeletonCardList } from "../components/Skeleton";
 import { Button, Card, Field, Input, Select } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
-import { api } from "../lib/api";
+import { useChoice } from "../components/ChoiceDialog";
+import { ConflictError, api } from "../lib/api";
+import { describeMismatch } from "../lib/syncPolicy";
 import { STAFF_DESIGNATIONS } from "../types";
 import type { Shift, Staff as StaffRecord, User } from "../types";
 import { C } from "../theme/colors";
@@ -61,6 +63,7 @@ const EMPTY_FORM: FormState = {
 };
 
 export function Staff() {
+  const { ask, dialog } = useChoice();
   const { t } = useLanguage();
   const c = t.staff;
 
@@ -161,11 +164,16 @@ export function Staff() {
     };
     try {
       setQueuedMessage("");
-      const original = editingId != null ? staff.find((r) => r.id === editingId) : undefined;
+      const original = (editingId != null ? staff.find((r) => r.id === editingId) : undefined) ?? {};
       const result =
         editingId != null
-          ? await api.updateStaffOrQueue(editingId, payload, (original ?? {}) as unknown as Record<string, unknown>)
+          ? await saveEdit((keepMine) => api.updateStaffOrQueue(editingId, payload, original as unknown as Record<string, unknown>, keepMine))
           : await api.createStaffOrQueue(payload);
+      if (!result) {
+        resetForm();
+        load();
+        return;
+      }
       resetForm();
       if (result.queued) setQueuedMessage(c.queued);
       else load();
@@ -176,16 +184,34 @@ export function Staff() {
     }
   };
 
+  // null = someone else changed the same field, and theirs stays.
+  const saveEdit = async <T,>(send: (keepMine: boolean) => Promise<T>): Promise<T | null> => {
+    try {
+      return await send(false);
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
+      const mine = await ask({
+        title: t.duplicates.differTitle,
+        message: [t.duplicates.editDiffer, e.by && t.duplicates.by.replace("{name}", e.by)].filter(Boolean).join(" "),
+        lines: e.mismatches.map((m) => describeMismatch(m, t.duplicates)),
+        yes: t.duplicates.keepMine,
+        no: t.duplicates.keepTheirs,
+      });
+      return mine ? send(true) : null;
+    }
+  };
+
   const toggleStatus = async (row: StaffRecord) => {
     setBusyId(row.id);
     try {
       setQueuedMessage("");
-      const result = await api.updateStaffOrQueue(
+      const result = await saveEdit((keepMine) => api.updateStaffOrQueue(
         row.id,
         { status: row.status === "Active" ? "Inactive" : "Active" },
-        row as unknown as Record<string, unknown>
-      );
-      if (result.queued) setQueuedMessage(c.queued);
+        row as unknown as Record<string, unknown>,
+        keepMine
+      ));
+      if (result?.queued) setQueuedMessage(c.queued);
       else load();
     } finally {
       setBusyId(null);
@@ -203,6 +229,7 @@ export function Staff() {
 
   return (
     <div>
+      {dialog}
       <div className="page-header">
         <div>
           <h2 className="page-title">{c.title}</h2>

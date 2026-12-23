@@ -4,7 +4,7 @@ import { classTreeLabel } from "../lib/classTree";
 import { api } from "../lib/api";
 import { forceOutboxEntry, getAllOutboxEntries, removeOutboxEntry, requeueOutboxEntry, type OutboxEntry } from "../lib/offlineDb";
 import { flushOutbox } from "../lib/offlineSync";
-import { EDIT_PATH, MARKS_PATH, PARA_PATH, isEditConflict, sortOldestFirst } from "../lib/syncPolicy";
+import { EDIT_PATH, MARKS_PATH, PARA_PATH, describeMismatch, isEditConflict, sortOldestFirst } from "../lib/syncPolicy";
 
 interface EntryBody {
   name?: string;
@@ -25,6 +25,9 @@ interface EntryBody {
   designation?: string;
   status?: string;
 }
+
+/** Refused only because someone else entered it too: "mine is right" sends it anyway. */
+const canForce = (e: OutboxEntry) => e.status === "failed" && (isEditConflict(e) || !!e.mismatches?.length || e.code === "possible_duplicate");
 
 const MONEY_PATHS = ["/payments", "/income", "/expenses"];
 
@@ -120,7 +123,7 @@ export function SyncCenter({ onClose }: { onClose: () => void }) {
   };
 
   const keepMine = async (e: OutboxEntry) => {
-    if (!window.confirm(`${title(e)}\n\n${t.syncCenter.keepMineConfirm}`)) return;
+    if (!window.confirm(`${title(e)}\n\n${e.code ? t.duplicates.studentAsk + "\n" + (e.lastError ?? "") : t.syncCenter.keepMineConfirm}`)) return;
     await forceOutboxEntry(e.clientRequestId, crypto.randomUUID());
     await sendNow();
   };
@@ -142,17 +145,20 @@ export function SyncCenter({ onClose }: { onClose: () => void }) {
             <strong>{title(e)}</strong>
             <span className="sync-center__meta">
               {new Date(e.createdAt).toLocaleString(lang === "bn" ? "bn-BD" : "en-GB")} ·{" "}
-              {isEditConflict(e) ? t.syncCenter.conflict : e.status === "failed" ? t.syncCenter.failed : t.syncCenter.waiting}
+              {canForce(e) ? t.syncCenter.conflict : e.status === "failed" ? t.syncCenter.failed : t.syncCenter.waiting}
             </span>
             {e.lastError && <span className="sync-center__error">{e.lastError}</span>}
-            {isEditConflict(e) && <span className="sync-center__meta">{t.syncCenter.conflictHint}</span>}
+            {e.mismatches?.map((m, i) => (
+              <span key={i} className="sync-center__meta">{describeMismatch(m, t.duplicates)}</span>
+            ))}
+            {canForce(e) && !e.code && <span className="sync-center__meta">{t.syncCenter.conflictHint}</span>}
             <div className="sync-center__actions">
-              {e.status === "failed" && isEditConflict(e) && (
+              {canForce(e) && (
                 <button type="button" className="pill nav-chip" disabled={busy} onClick={() => keepMine(e)}>
-                  {t.syncCenter.keepMine}
+                  {e.code ? t.duplicates.studentYes : t.syncCenter.keepMine}
                 </button>
               )}
-              {e.status === "failed" && !isEditConflict(e) && (
+              {e.status === "failed" && !canForce(e) && (
                 <button type="button" className="pill nav-chip" disabled={busy} onClick={() => retry(e)}>
                   {t.syncCenter.retry}
                 </button>

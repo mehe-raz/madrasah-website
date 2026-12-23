@@ -14,7 +14,7 @@
  */
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { getOfflineOwner } from "./offlineSession";
-import { isSuperseded, needsNewRequestId, sortOldestFirst, withoutBase } from "./syncPolicy";
+import { isSuperseded, needsNewRequestId, sortOldestFirst, forcedBody, onlyRows, type Mismatch } from "./syncPolicy";
 
 export type OutboxStatus = "pending" | "syncing" | "failed";
 
@@ -30,6 +30,10 @@ export interface OutboxEntry {
   lastError?: string;
   /** HTTP status of the last attempt that reached the server. */
   lastStatus?: number;
+  /** What the server has instead, when someone else entered it differently. */
+  mismatches?: Mismatch[];
+  /** Why it was refused, when a person can say "mine is right" (e.g. "possible_duplicate"). */
+  code?: string;
   /** Who queued it ("staff:<id>" / "guardian:<id>", see offlineSession.ts).
    *  Missing on entries queued before this field existed — those stay
    *  visible to whoever is logged in, exactly as before. */
@@ -91,12 +95,22 @@ export async function updateOutboxEntryStatus(
   clientRequestId: string,
   status: OutboxStatus,
   lastError?: string,
-  lastStatus?: number
+  lastStatus?: number,
+  answer?: { mismatches?: Mismatch[]; code?: string }
 ): Promise<void> {
   const db = await getDb();
   const existing = await db.get("outbox", clientRequestId);
   if (!existing) return;
-  await db.put("outbox", { ...existing, status, lastError, lastStatus });
+  await db.put("outbox", { ...existing, status, lastError, lastStatus, ...answer });
+}
+
+/** A sheet that was saved except for some people: only those stay, for a person to decide. */
+export async function keepOnlyMismatches(clientRequestId: string, mismatches: Mismatch[], message: string): Promise<void> {
+  const db = await getDb();
+  const existing = await db.get("outbox", clientRequestId);
+  if (!existing) return;
+  const body = onlyRows(existing.body, mismatches.map((m) => m.id ?? -1));
+  await db.put("outbox", { ...existing, body, status: "failed", lastError: message, lastStatus: 409, mismatches });
 }
 
 export async function removeOutboxEntry(clientRequestId: string): Promise<void> {
@@ -155,14 +169,14 @@ export async function getOutboxEntriesFor(path: string, method: string): Promise
   return all.filter((entry) => entry.path === path && entry.method === method);
 }
 
-/** The unsent edit of the same record, if one is waiting (not mid-send). */
-export async function findPendingEdit(path: string, method: string): Promise<OutboxEntry | undefined> {
-  return (await getOutboxEntriesFor(path, method)).find((e) => e.status === "pending");
+/** Unsent entries for the same address (not mid-send), which a new one may join. */
+export async function findPendingEntries(path: string, method: string): Promise<OutboxEntry[]> {
+  return (await getOutboxEntriesFor(path, method)).filter((e) => e.status === "pending");
 }
 
 /**
- * "Keep my change" after an edit conflict: queue the same edit again without
- * the base check (so it overwrites what the other person saved), under a new id.
+ * "Mine is right": queue the same entry again without its check (so it
+ * overwrites, or is added although it looks like a double), under a new id.
  */
 export async function forceOutboxEntry(clientRequestId: string, newId: string): Promise<void> {
   const db = await getDb();
@@ -173,10 +187,12 @@ export async function forceOutboxEntry(clientRequestId: string, newId: string): 
     await tx.store.put({
       ...existing,
       clientRequestId: newId,
-      body: withoutBase(existing.body),
+      body: forcedBody(existing.path, existing.method, existing.body),
       status: "pending",
       lastError: undefined,
       lastStatus: undefined,
+      mismatches: undefined,
+      code: undefined,
     });
   }
   await tx.done;
