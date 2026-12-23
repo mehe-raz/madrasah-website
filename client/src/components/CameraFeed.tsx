@@ -29,6 +29,8 @@ export interface CameraFeedProps {
   imouChannelId: string;
   /** Start at once, through Imou (the Android app found no camera on its network). */
   playNow?: boolean;
+  /** Why the app did not play it directly, see whyText(). */
+  whyImou?: string;
   /** Some of Imou's free video may have been used (called while watching). */
   onImouUse?: () => void;
 }
@@ -38,12 +40,13 @@ const USE_EVERY_MS = 20_000;
 // "searching": is it on this network? "code": it is, but its Safety Code is not known yet.
 type FeedState = "idle" | "searching" | "code" | "loading" | "playing" | "ended" | "error";
 
-export function CameraFeed({ cameraId, name, location, active, source, imouDeviceId, imouChannelId, playNow, onImouUse }: CameraFeedProps) {
+export function CameraFeed({ cameraId, name, location, active, source, imouDeviceId, imouChannelId, playNow, whyImou = "", onImouUse }: CameraFeedProps) {
   const { t } = useLanguage();
   const c = t.cameras;
   const videoRef = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<FeedState>(playNow ? "loading" : "idle");
   const [local, setLocal] = useState(false);
+  const [why, setWhy] = useState(whyImou);
   const [code, setCode] = useState("");
   // Only the newest press counts: a search takes a moment.
   const attempt = useRef(0);
@@ -55,7 +58,8 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
 
   const watching = active && (state === "loading" || state === "playing");
 
-  const play = (direct: boolean) => {
+  const play = (direct: boolean, reason = "") => {
+    setWhy(reason);
     attempt.current++;
     setError("");
     setTurnError("");
@@ -84,7 +88,7 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
         const found = await camera.find(imouDeviceId);
         if (mine !== attempt.current) return;
         if (found?.here && !found.ready) return setState("code");
-        return play(Boolean(found?.here));
+        return found?.here ? play(true) : play(false, "NOT_FOUND");
       }
     } catch {
       if (mine !== attempt.current) return;
@@ -103,13 +107,18 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
       setError(c.localWrongCode);
       return setState("code");
     }
-    play(false); // it went away or cannot be shown: through Imou
+    // The small picture is often of a kind this computer can show: still free.
+    if (reason === "CANNOT_DECODE" && quality === "hd") {
+      setQuality("sd");
+      return play(true);
+    }
+    play(false, reason); // it went away or cannot be shown: through Imou
   };
 
   const changeQuality = (next: CameraQuality) => {
     if (next === quality) return;
     setQuality(next);
-    if (watching || state === "error" || state === "ended") play(local);
+    if (watching || state === "error" || state === "ended") play(local, why);
   };
 
   const turn = async (direction: CameraDirection) => {
@@ -133,6 +142,8 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
       onImouUse();
     };
   }, [throughImou, onImouUse]);
+
+  const whyText = !why ? "" : why === "NOT_FOUND" ? c.whyNotFound : why === "CANNOT_DECODE" ? c.whyCannotDecode : c.whyNoVideo;
 
   const arrows: [CameraDirection, string, typeof Icons.chevronLeft][] = [
     ["left", c.turnLeft, Icons.chevronLeft],
@@ -223,10 +234,11 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
         )}
       </div>
 
-      {source === "imou" && state === "playing" && (
+      {source === "imou" && (throughImou || (local && state === "playing")) && (
         <div className={`camera-feed__route camera-feed__route--${local ? "direct" : "imou"}`} role="status">
           <strong>{local ? c.routeDirect : c.routeImou}</strong>
           <span>{local ? c.routeDirectNote : c.routeImouNote}</span>
+          {!local && whyText && <span>{whyText}</span>}
         </div>
       )}
 

@@ -856,7 +856,7 @@ export function Cameras() {
 
   const [imouUses, setImouUses] = useState(0);
   const onImouUse = useCallback(() => setImouUses((n) => n + 1), []);
-  const [watchId] = useState(takeWatchRequest);
+  const [watchRequest] = useState(takeWatchRequest);
   const sirenCameras = cameras.filter((cam) => cam.source === "imou" && cam.active);
 
   const loadBridges = () => {
@@ -919,7 +919,8 @@ export function Cameras() {
                 source={cam.source}
                 imouDeviceId={cam.imouDeviceId}
                 imouChannelId={cam.imouChannelId}
-                playNow={cam.id === watchId}
+                playNow={cam.id === watchRequest?.id}
+                whyImou={cam.id === watchRequest?.id ? watchRequest.why : ""}
                 onImouUse={onImouUse}
               />
             ))}

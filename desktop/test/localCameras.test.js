@@ -5,8 +5,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { identify, watch, digestHeader } = require("../src/rtsp");
-const { createLocalCameras, createStore, neighbours, pick } = require("../src/localCameras");
-const { fakeCamera } = require("./fakeCamera");
+const { createLocalCameras, createStore, neighbours, askSerial, pick } = require("../src/localCameras");
+const { fakeCamera, fakeAnswer } = require("./fakeCamera");
 
 const START = Buffer.from([0, 0, 0, 1]);
 const joined = (nals) => Buffer.concat(nals.flatMap((n) => [START, n]));
@@ -97,6 +97,19 @@ test("finds the right camera by its serial number", async () => {
   assert.equal(pick([{ host: "c", realm: "RTSP Server" }], "OTHER"), "c");
 });
 
+test("a camera that hides its serial number at the login is found by asking", async () => {
+  // Real Imou cameras (IPC-K2E) say 16 made-up characters there.
+  const hidden = [{ host: "a", realm: "Login to 6F5D0123456789AB" }, { host: "b", realm: "Login to 8D8D0123456789AB" }];
+  assert.equal(pick(hidden, "6C01TESTCAMERA1"), null);
+  assert.equal(pick([hidden[0]], "6C01TESTCAMERA1"), "a");
+
+  const answer = fakeAnswer("6C01TESTCAMERA1");
+  const port = await answer.listen();
+  assert.equal(await askSerial("6c01testcamera1", { hosts: ["127.0.0.1"], port }), "127.0.0.1");
+  assert.equal(await askSerial("6C01OTHERSERIAL", { hosts: ["127.0.0.1"], port }), null);
+  answer.socket.close();
+});
+
 test("looks only at the home network", () => {
   const near = neighbours({
     wifi: [{ family: "IPv4", internal: false, address: "192.168.0.7" }, { family: "IPv6", internal: false, address: "fe80::1" }],
@@ -117,7 +130,7 @@ test("from finding to watching, with the code kept encrypted", async () => {
     encryptString: (s) => flip(Buffer.from(s)),
     decryptString: (b) => flip(b).toString(),
   };
-  const cameras = createLocalCameras({ store: createStore(file, safeStorage), port, hosts: ["127.0.0.1"] });
+  const cameras = createLocalCameras({ store: createStore(file, safeStorage), port, askPort: port, hosts: ["127.0.0.1"] });
   assert.deepEqual(await cameras.find("6C01TESTCAMERA1"), { here: true, ready: false });
   assert.deepEqual(await cameras.find("6C01OTHERSERIAL"), { here: false, ready: false });
 

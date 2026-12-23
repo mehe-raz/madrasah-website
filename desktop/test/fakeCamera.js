@@ -1,4 +1,5 @@
 /** A camera for the tests: RTSP with a digest login, sending the given pictures (arrays of NAL units) again and again. */
+const dgram = require("dgram");
 const net = require("net");
 const crypto = require("crypto");
 
@@ -83,4 +84,15 @@ function fakeCamera({ serial = "SNRANGER2", code = "SAFE1234", codec = "H264", s
   return { server, log, listen: (port = 0, host = "127.0.0.1") => new Promise((r) => server.listen(port, host, () => r(server.address().port))) };
 }
 
-module.exports = { fakeCamera };
+/** Answers "who is there?" like an Imou camera. */
+function fakeAnswer(serial, port = 0) {
+  const socket = dgram.createSocket("udp4");
+  socket.on("message", (question, from) => {
+    if (!question.includes("DHDiscover.search")) return;
+    const text = JSON.stringify({ method: "client.notifyDevInfo", params: { deviceInfo: { SerialNo: serial } } });
+    socket.send(Buffer.concat([question.subarray(0, 32), Buffer.from(text)]), from.port, from.address);
+  });
+  return { socket, listen: () => new Promise((r) => socket.bind(port, "127.0.0.1", () => r(socket.address().port))) };
+}
+
+module.exports = { fakeCamera, fakeAnswer };

@@ -23,14 +23,6 @@ final class CodeStore {
         saved = context.getSharedPreferences("cameras", Context.MODE_PRIVATE);
     }
 
-    String host(String deviceId) {
-        return saved.getString("host-" + deviceId, null);
-    }
-
-    void saveHost(String deviceId, String host) {
-        saved.edit().putString("host-" + deviceId, host).apply();
-    }
-
     /** Null when it is not known (or can no longer be read). */
     String code(String deviceId) {
         String text = saved.getString("code-" + deviceId, null);

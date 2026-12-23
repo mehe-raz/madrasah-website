@@ -47,12 +47,14 @@ export function openAndroidCamera(camera: { id: number; deviceId: string; channe
 }
 
 /** The camera the app sent back to be watched through Imou; read once. */
-export function takeWatchRequest(): number | null {
+export function takeWatchRequest(): { id: number; why: string } | null {
   const url = new URL(window.location.href);
   const id = Number(url.searchParams.get("watch"));
   if (!id) return null;
+  const why = url.searchParams.get("why") ?? "";
+  url.searchParams.delete("why");
   url.searchParams.delete("watch");
   url.searchParams.delete("app");
   window.history.replaceState(window.history.state, "", url);
-  return id;
+  return { id, why };
 }

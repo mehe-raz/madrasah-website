@@ -95,15 +95,14 @@ public class LocalCameraActivity extends Activity {
     private void search() {
         show(getString(R.string.camera_searching));
         work.execute(() -> {
-            String found = CameraFinder.find(deviceId, codes.host(deviceId));
+            String found = CameraFinder.find(deviceId);
             screen.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 host = found;
                 if (found == null) {
-                    watchThroughImou();
+                    watchThroughImou("NOT_FOUND");
                     return;
                 }
-                codes.saveHost(deviceId, found);
                 play();
             });
         });
@@ -154,14 +153,15 @@ public class LocalCameraActivity extends Activity {
             codes.saveCode(deviceId, null); // not tried again: the camera locks after several wrong ones
             askCode(getString(R.string.camera_wrong_code));
         } else {
-            watchThroughImou();
+            watchThroughImou("NO_VIDEO");
         }
     }
 
-    /** Back to the site, which plays this camera over the internet. */
-    private void watchThroughImou() {
+    /** Back to the site, which plays this camera over the internet and says why. */
+    private void watchThroughImou(String why) {
         Uri page = Uri.parse(getString(R.string.site_url) + "/cameras").buildUpon()
                 .appendQueryParameter("watch", String.valueOf(cameraId))
+                .appendQueryParameter("why", why)
                 .appendQueryParameter("app", getPackageName())
                 .build();
         startActivity(new Intent(Intent.ACTION_VIEW, page).setClassName(this, SITE_SCREEN));
@@ -269,7 +269,7 @@ public class LocalCameraActivity extends Activity {
             codes.saveCode(deviceId, code);
             play();
         }));
-        codeForm.addView(button(getString(R.string.camera_through_imou), v -> watchThroughImou()));
+        codeForm.addView(button(getString(R.string.camera_through_imou), v -> watchThroughImou("")));
         codeForm.setVisibility(View.GONE);
         middle.addView(codeForm);
         all.addView(middle, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
