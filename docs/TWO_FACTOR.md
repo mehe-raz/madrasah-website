@@ -12,7 +12,7 @@
 ## কোথায়
 - `server/src/lib/twoFactor.js`: কোড (RFC 6238), এনক্রিপশন, একবার-ব্যবহার। `routes/twoFactor.js`: চালু/বন্ধ/রিসেট। `routes/auth.js`: লগইনে যাচাই।
 - `client/src/components/TwoFactorCard.tsx`, `pages/Login.tsx`।
-- `users` টেবিলে নতুন ৪টা কলাম (`totp*`), সার্ভার চালু হলে নিজে যোগ হয়।
+- `users` টেবিলে নতুন ৪টা কলাম (`totp*`), সার্ভার চালু হলে সব প্রতিষ্ঠানের টেবিলে নিজে যোগ হয় (`migrateTenants.js` → `updateTenantSchemas`)।
 
 ## নিয়ম
 - ভুল কোড আর ভুল পাসওয়ার্ড একই গণনায়: ৫ বারে ১৫ মিনিট তালা।

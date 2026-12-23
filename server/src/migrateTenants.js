@@ -17,6 +17,9 @@
 // a failed subset can be retried (e.g. by hand) without re-running the rest.
 // ============================================================================
 
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const pg = require("./pg");
 const registryDb = require("./registryDb");
 
@@ -117,7 +120,39 @@ async function migrateAllTenants(sqlText) {
   return { succeeded, failed, total: tenants.length };
 }
 
+const schemaFile = path.join(__dirname, "..", "sql", "supabase_schema.sql");
+
+/**
+ * Server start: brings every institution's tables up to sql/supabase_schema.sql.
+ * db.js only updates `public`, so without this new code meets old tables
+ * (2026-12-24: the live user list broke on a missing column).
+ *
+ * The file only adds what is missing. Its fingerprint is kept as the schema's
+ * comment, so an ordinary start costs one small query per institution. One
+ * institution failing never stops the others or the server.
+ */
+async function updateTenantSchemas() {
+  const sql = fs.readFileSync(schemaFile, "utf8");
+  const mark = `tables:${crypto.createHash("sha256").update(sql.replace(/\r\n/g, "\n")).digest("hex").slice(0, 16)}`;
+  const report = { updated: [], failed: [] };
+  for (const { schemaName } of await listTenantSchemas()) {
+    try {
+      const { rows } = await pg.pool.query("SELECT obj_description(oid, 'pg_namespace') AS mark FROM pg_namespace WHERE nspname = $1", [schemaName]);
+      if (!rows.length || rows[0].mark === mark) continue;
+      // A busy table fails this attempt after 5s instead of holding up the start.
+      await migrateOneTenant(schemaName, `SET LOCAL lock_timeout = '5s';\n${sql}\n;COMMENT ON SCHEMA ${quoteIdent(schemaName)} IS '${mark}';`);
+      report.updated.push(schemaName);
+    } catch (err) {
+      report.failed.push(schemaName);
+      console.error(`[tenants] table update failed for ${schemaName}:`, err.message);
+    }
+  }
+  if (report.updated.length) console.log(`[tenants] tables updated: ${report.updated.join(", ")}`);
+  return report;
+}
+
 module.exports = {
+  updateTenantSchemas,
   listTenantSchemas,
   migrateOneTenant,
   migrateAllTenants,

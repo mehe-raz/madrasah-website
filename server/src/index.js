@@ -718,6 +718,13 @@ async function start() {
     process.exit(1);
   }
 
+  // Before the first request: the new code may already need the new columns.
+  if (process.env.MULTI_TENANT_MODE === "true") {
+    await require("./migrateTenants")
+      .updateTenantSchemas()
+      .catch((err) => console.error("[tenants] table update skipped:", err.message));
+  }
+
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Madrasah ERP API running on port ${PORT}`);
   });
