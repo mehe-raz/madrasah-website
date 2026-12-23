@@ -36,6 +36,8 @@ export interface CameraFeedProps {
 }
 
 const USE_EVERY_MS = 20_000;
+// The server's token lasts 10 minutes; what is left is for turning the camera.
+const APP_TOKEN_MS = 3 * 60_000;
 
 // "searching": is it on this network? "code": it is, but its Safety Code is not known yet.
 type FeedState = "idle" | "searching" | "code" | "loading" | "playing" | "ended" | "error";
@@ -77,7 +79,7 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
     const mine = ++attempt.current;
     try {
       if (hasAndroidCamera()) {
-        const { token } = await api.cameras.appToken(cameraId);
+        const token = appToken.current || (await api.cameras.appToken(cameraId)).token;
         if (mine !== attempt.current) return;
         openAndroidCamera({ id: cameraId, deviceId: imouDeviceId, channel: imouChannelId, name, quality, token });
         return;
@@ -133,6 +135,21 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
     }
   };
 
+  // Fetched early, so that the Android app's camera screen opens at once.
+  const appToken = useRef("");
+  useEffect(() => {
+    if (!canControl || !hasAndroidCamera()) return;
+    let timer = 0;
+    api.cameras
+      .appToken(cameraId)
+      .then(({ token }) => {
+        appToken.current = token;
+        timer = window.setTimeout(() => (appToken.current = ""), APP_TOKEN_MS);
+      })
+      .catch(() => {}); // start() asks again
+    return () => window.clearTimeout(timer);
+  }, [canControl, cameraId]);
+
   const throughImou = watching && source === "imou" && !local;
   useEffect(() => {
     if (!throughImou || !onImouUse) return;
@@ -168,13 +185,15 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
     };
 
     (async () => {
+      const player = import("hls.js"); // while the server asks Imou for the address
+      player.catch(() => {}); // reported at the "await" below
       let link: { streamUrl: string; stopAfter: number };
       try {
         link = await api.cameras.getStreamUrl(cameraId, quality);
       } catch (err) {
         return fail(err instanceof Error ? err.message : c.streamUrlFailed);
       }
-      const { default: HlsLib } = await import("hls.js");
+      const { default: HlsLib } = await player;
       // এর মধ্যে বন্ধ করা বা পেজ বদলানো হতে পারে।
       if (cancelled) return;
 
@@ -185,11 +204,16 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
           enableWorker: false,
           // Keep live playback close to the edge
           liveSyncDurationCount: 2,
-          // A camera that was asleep needs some seconds to begin sending.
-          manifestLoadingMaxRetry: 5,
-          levelLoadingMaxRetry: 5,
-          manifestLoadingRetryDelay: 1500,
-          levelLoadingRetryDelay: 1500,
+          // A camera that was asleep needs some seconds to begin sending: ask
+          // again every second. Without the "Timeout" (longest wait) hls.js
+          // doubles the wait each time, and the picture comes much too late.
+          manifestLoadingMaxRetry: 25,
+          levelLoadingMaxRetry: 25,
+          manifestLoadingRetryDelay: 1000,
+          levelLoadingRetryDelay: 1000,
+          manifestLoadingMaxRetryTimeout: 1000,
+          levelLoadingMaxRetryTimeout: 1000,
+          startFragPrefetch: true,
         });
         hls.on(HlsLib.Events.ERROR, (_evt, data) => {
           if (data.fatal) fail(streamError);
@@ -268,7 +292,7 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
             </Button>
           </div>
         )}
-        {active && state === "loading" && <div className="camera-feed__overlay">{c.streamLoading}</div>}
+        {active && state === "loading" && <div className="camera-feed__overlay">{throughImou ? c.imouLoading : c.streamLoading}</div>}
         {watching && local && (
           <LocalCameraVideo
             deviceId={imouDeviceId}

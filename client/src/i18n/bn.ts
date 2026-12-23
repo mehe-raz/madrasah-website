@@ -1760,6 +1760,7 @@ export const bn = {
 
     // Phase 7 — লাইভ-ভিউ গ্রিড
     liveViewTitle: "লাইভ ভিউ",
+    imouLoading: "ক্যামেরা জাগছে, Imou হয়ে আসতে কয়েক সেকেন্ড লাগে...",
     streamLoading: "ভিডিও আসছে...",
     streamError: "ভিডিও পাওয়া যাচ্ছে না",
     streamUrlFailed: "ভিডিও চালু করা যায়নি",

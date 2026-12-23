@@ -1739,6 +1739,7 @@ export const en = {
 
     // Phase 7 — live-view grid
     liveViewTitle: "Live View",
+    imouLoading: "The camera is waking, through Imou this takes some seconds...",
     streamLoading: "Loading stream...",
     streamError: "Stream unavailable",
     streamUrlFailed: "Could not load stream URL",
