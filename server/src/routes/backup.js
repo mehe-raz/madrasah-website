@@ -11,6 +11,7 @@ const companyBackup = require("../lib/companyBackup");
 const restoreTest = require("../lib/restoreTest");
 const { notifyCompanyBackupProblems } = require("../lib/backupAlert");
 const backupEncryption = require("../lib/backupEncryption");
+const { readRowsToKeep, fitRows } = require("../lib/restoreKeep");
 const { withRestoreLock, RestoreLockError } = require("../lib/restoreLock");
 const { recordBackupEvent } = require("../lib/backupAudit");
 const { recordAudit } = require("../lib/auditLog");
@@ -378,20 +379,25 @@ function normalizeBackupDocument(data) {
 
 async function getTableColumns(tx, table) {
   const rows = await tx.all(
-    `SELECT column_name
+    `SELECT column_name, data_type
      FROM information_schema.columns
-     WHERE table_schema = 'public' AND table_name = $1
+     WHERE table_schema = current_schema() AND table_name = $1
      ORDER BY ordinal_position`,
     [table]
   );
-  return rows.map((r) => r.column_name);
+  const columns = rows.map((r) => r.column_name);
+  columns.json = new Set(rows.filter((r) => /^jsonb?$/.test(r.data_type)).map((r) => r.column_name));
+  return columns;
 }
 
 function toRestoreRow(row, allowedColumns) {
   const allowed = new Set(allowedColumns);
   const cleaned = {};
   for (const [key, value] of Object.entries(row || {})) {
-    if (allowed.has(key)) cleaned[key] = value;
+    if (!allowed.has(key)) continue;
+    // pg would send a JS array as a Postgres array, which a jsonb column rejects.
+    const asJson = value !== null && typeof value === "object" && allowedColumns.json?.has(key);
+    cleaned[key] = asJson ? JSON.stringify(value) : value;
   }
   return cleaned;
 }
@@ -702,6 +708,9 @@ async function restoreJsonBackup(data, options = {}) {
       actingUserRow = await tx.get('SELECT * FROM users WHERE id = $1', [actingUser.id]);
     }
 
+    // Unticked tables that the TRUNCATE below would also empty.
+    const keep = await readRowsToKeep(tx, tablesToRestore, BACKUP_TABLES);
+
     for (const table of [...tablesToRestore].reverse()) {
       await tx.query(`TRUNCATE TABLE ${table} RESTART IDENTITY CASCADE`);
     }
@@ -749,10 +758,21 @@ async function restoreJsonBackup(data, options = {}) {
       }
     }
 
+    const keepWarnings = [];
+    for (const { table, rows } of keep.tables) {
+      const allowedColumns = await getTableColumns(tx, table);
+      const fitted = await fitRows(tx, table, rows, keep.foreignKeys);
+      await insertRowsBatched(tx, table, fitted.rows, allowedColumns);
+      await resetIdentitySequence(tx, table, allowedColumns);
+      if (fitted.dropped) keepWarnings.push(`${table}: ${fitted.dropped} row(s) removed because the record they belong to is not in this backup.`);
+      if (fitted.cleared) keepWarnings.push(`${table}: ${fitted.cleared} link(s) cleared because the linked record is not in this backup.`);
+    }
+
     const afterCounts = await getCounts(tx, tablesToRestore);
-    const finalWarnings = googleDriveAuthStripped
-      ? [...warnings, "Google Drive connection was not restored — reconnect it from the Google Drive section if needed."]
-      : warnings;
+    const finalWarnings = [...warnings, ...keepWarnings];
+    if (googleDriveAuthStripped) {
+      finalWarnings.push("Google Drive connection was not restored — reconnect it from the Google Drive section if needed.");
+    }
     const report = {
       version,
       format: backup.format || BACKUP_FORMAT,
