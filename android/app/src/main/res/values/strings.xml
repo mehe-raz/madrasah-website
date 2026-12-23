@@ -3,6 +3,7 @@
     <!-- একই ওয়াই-ফাইয়ের ক্যামেরা দেখার পাতা (LocalCameraActivity) -->
     <string name="camera_searching">এই ওয়াই-ফাইতে ক্যামেরা খোঁজা হচ্ছে…</string>
     <string name="camera_loading">ভিডিও আসছে…</string>
+    <string name="camera_free">✓ ফ্রি: একই ওয়াই-ফাই থেকে সরাসরি\nImou-র ডাটা খরচ হচ্ছে না</string>
     <string name="camera_code_ask">ক্যামেরা এই ওয়াই-ফাইতেই আছে। ক্যামেরার গায়ের Safety Code একবার দিন।</string>
     <string name="camera_code_hint">Safety Code</string>
     <string name="camera_wrong_code">Safety Code মিলছে না। কয়েকবার ভুল দিলে ক্যামেরা কিছুক্ষণ আটকে যায়, দেখে দিন।</string>

@@ -22,6 +22,7 @@
 //     GET    /imou                 — is an account connected (never the secret)
 //     PUT    /imou                 — check App ID + App Secret, then save
 //     DELETE /imou                 — forget the account
+//     GET    /imou/usage           — free video used this month, as counted here
 //     GET    /imou/devices         — cameras in that account, to pick from
 //
 // No hard DELETE on either resource — active toggle only. camera_events rows
@@ -55,6 +56,7 @@ const { imouAccount, sealSecret, openSecret } = require("../lib/imouAccount");
 const { ring, stop } = require("../lib/cameraAlarms");
 const { refresh: refreshAlarms } = require("../cameraAlarmScheduler");
 const imou = require("../lib/imouCloud");
+const { readUsage } = require("../lib/imouUsage");
 
 const router = express.Router();
 // Defense-in-depth: don't rely solely on the global rbacMiddleware in index.js
@@ -153,6 +155,10 @@ router.delete("/imou", async (req, res) => {
     details: {},
   });
   res.json({ connected: false, appId: "" });
+});
+
+router.get("/imou/usage", async (req, res) => {
+  res.json(await readUsage());
 });
 
 router.get(

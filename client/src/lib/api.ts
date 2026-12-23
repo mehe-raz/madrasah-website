@@ -87,6 +87,7 @@ import type {
   CameraQuality,
   ImouAccount,
   ImouDevice,
+  ImouUsage,
 } from "../types";
 import { cacheGetResponse, getCachedGetResponse } from "./offlineCache";
 import { enqueueOutboxEntry, findPendingEntries, getOutboxEntriesFor, removeOutboxEntry, removeSupersededEntries } from "./offlineDb";
@@ -1642,6 +1643,7 @@ export const api = {
     connectImou: (body: { appId: string; appSecret: string }) =>
       request<ImouAccount>("/cameras/imou", { method: "PUT", body: JSON.stringify(body) }),
     disconnectImou: () => request<ImouAccount>("/cameras/imou", { method: "DELETE" }),
+    imouUsage: () => request<ImouUsage>("/cameras/imou/usage"),
     imouDevices: () => request<ImouDevice[]>("/cameras/imou/devices"),
 
     // A short-lived signed link to the video, and after how many seconds to stop.

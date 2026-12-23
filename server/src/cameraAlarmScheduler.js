@@ -8,6 +8,7 @@ const { imouAccount } = require("./lib/imouAccount");
 const { normalizeSchedule } = require("./lib/gateRules");
 const { bdDate } = require("./lib/bdTime");
 const { dueKey, ring } = require("./lib/cameraAlarms");
+const { addUsage } = require("./lib/imouUsage");
 
 const CHECK_MS = 5000;
 const RELOAD_MS = 6 * 60 * 60 * 1000;
@@ -85,6 +86,7 @@ async function fire(code, id, key) {
   if (result) console.error(`[camera-alarm] ${code || "main"} #${id} did not ring:`, result);
   await inInstitution(code, async () => {
     await db.run('UPDATE camera_alarms SET "lastError" = $2 WHERE id = $1', [id, result]);
+    await addUsage(); // the requests just made
     await refresh();
   });
 }

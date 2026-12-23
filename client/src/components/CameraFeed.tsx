@@ -29,12 +29,16 @@ export interface CameraFeedProps {
   imouChannelId: string;
   /** Start at once, through Imou (the Android app found no camera on its network). */
   playNow?: boolean;
+  /** Some of Imou's free video may have been used (called while watching). */
+  onImouUse?: () => void;
 }
+
+const USE_EVERY_MS = 20_000;
 
 // "searching": is it on this network? "code": it is, but its Safety Code is not known yet.
 type FeedState = "idle" | "searching" | "code" | "loading" | "playing" | "ended" | "error";
 
-export function CameraFeed({ cameraId, name, location, active, source, imouDeviceId, imouChannelId, playNow }: CameraFeedProps) {
+export function CameraFeed({ cameraId, name, location, active, source, imouDeviceId, imouChannelId, playNow, onImouUse }: CameraFeedProps) {
   const { t } = useLanguage();
   const c = t.cameras;
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -119,6 +123,16 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
       setTurning(false);
     }
   };
+
+  const throughImou = watching && source === "imou" && !local;
+  useEffect(() => {
+    if (!throughImou || !onImouUse) return;
+    const timer = window.setInterval(onImouUse, USE_EVERY_MS);
+    return () => {
+      window.clearInterval(timer);
+      onImouUse();
+    };
+  }, [throughImou, onImouUse]);
 
   const arrows: [CameraDirection, string, typeof Icons.chevronLeft][] = [
     ["left", c.turnLeft, Icons.chevronLeft],
@@ -209,6 +223,13 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
         )}
       </div>
 
+      {source === "imou" && state === "playing" && (
+        <div className={`camera-feed__route camera-feed__route--${local ? "direct" : "imou"}`} role="status">
+          <strong>{local ? c.routeDirect : c.routeImou}</strong>
+          <span>{local ? c.routeDirectNote : c.routeImouNote}</span>
+        </div>
+      )}
+
       <div className="camera-feed__stage">
         {!active && <div className="camera-feed__overlay">{c.cameraInactive}</div>}
         {active && state === "searching" && <div className="camera-feed__overlay">{c.localSearching}</div>}
@@ -278,9 +299,9 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
               </Button>
             ))}
           </span>
-          {watching && (
+          {watching && (turnError || !local) && (
             <p className={turnError ? "camera-feed__note camera-feed__overlay--error" : "camera-feed__note"} role="status">
-              {turnError || (local ? c.localWatching : c.turnHint)}
+              {turnError || c.turnHint}
             </p>
           )}
         </div>

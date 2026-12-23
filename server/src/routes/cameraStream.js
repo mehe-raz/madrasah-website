@@ -30,6 +30,7 @@ const { validate } = require("../middleware/validate");
 const { cameraTurnSchema } = require("../lib/cameraSchemas");
 const { imouAccount } = require("../lib/imouAccount");
 const imou = require("../lib/imouCloud");
+const { addUsage } = require("../lib/imouUsage");
 
 const router = express.Router();
 
@@ -49,7 +50,7 @@ async function findSource(cameraId) {
     [cameraId]
   );
   if (!camera) return null;
-  if (camera.source === "imou") return {};
+  if (camera.source === "imou") return { imou: true };
   if (!camera.streamPath || !camera.tunnelUrl) return null;
 
   // http://<bridge-tunnel>/<streamPath>/index.m3u8 (see cameraSchemas.js)
@@ -88,6 +89,7 @@ async function sendUpstream(res, cameraId, address, token, source) {
     console.error("cameraStream: upstream fetch failed:", e.message);
     return res.status(502).json({ error: "ক্যামেরায় পৌঁছানো যায়নি" });
   }
+  if (source.imou) await addUsage(body.length);
   // 502 even for "not found": a stream that is only just starting says that,
   // and the player tries again only after a server error.
   if (!upstream.ok) return res.status(502).json({ error: "স্ট্রিম পাওয়া যায়নি" });

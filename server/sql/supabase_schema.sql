@@ -1047,6 +1047,16 @@ create table if not exists imou_account (
   "updatedAt" text not null
 );
 
+-- Imou video and requests used per month ("2026-12"), counted by lib/imouUsage.js. Not part of
+-- backups: it only helps to see how much of the free data is left.
+create table if not exists imou_usage (
+  month text not null,
+  "appId" text not null,
+  bytes bigint not null default 0,
+  requests integer not null default 0,
+  primary key (month, "appId")
+);
+
 -- docs/CAMERA_GUIDE.md — siren alarms of the Imou cameras, rung by
 -- cameraAlarmScheduler.js. Bangladesh time. "days": weekdays "0,1,5"
 -- (0 = Sunday), empty = once. "lastRunKey": the last ringing ("date time"),

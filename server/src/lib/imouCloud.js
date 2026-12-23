@@ -44,10 +44,10 @@ const MESSAGES = {
   DV2103: "ক্যামেরা অফলাইন — বিদ্যুৎ ও ওয়াই-ফাই দেখুন",
   LV1008: "Imou-র ডেভেলপার পাতায় আপনার প্রোফাইল সম্পূর্ণ করতে হবে",
   OP1011: "Imou-র ফ্রি ব্যবহারের সীমা শেষ হয়েছে",
-  OP1013: "Imou-র ফ্রি ব্যবহারের সীমা শেষ হয়েছে",
+  OP1013: "Imou-র এই মাসের ফ্রি সীমা শেষ, আগামী মাসের ১ তারিখে আবার চলবে। একই ওয়াই-ফাইতে অ্যাপ বা সফটওয়্যার দিয়ে এখনো দেখা যাবে",
   OP1014: "আজকের জন্য Imou-র সীমা শেষ, কাল আবার চলবে",
   FL1001: "Imou-র ফ্রি ব্যবহারের সীমা শেষ হয়েছে",
-  FL1002: "Imou-র ফ্রি ভিডিও ডাটা শেষ হয়েছে",
+  FL1002: "Imou-র এই মাসের ফ্রি সীমা শেষ, আগামী মাসের ১ তারিখে আবার চলবে। একই ওয়াই-ফাইতে অ্যাপ বা সফটওয়্যার দিয়ে এখনো দেখা যাবে",
 };
 
 class ImouError extends Error {
@@ -64,6 +64,14 @@ function sign(appSecret, time, nonce) {
     .createHmac("sha256", password)
     .update(`time:${time},nonce:${nonce},appSecret:${appSecret}`)
     .digest("base64");
+}
+
+// Requests not yet written down by lib/imouUsage.js: appId -> how many.
+const calls = new Map();
+function takeCalls(appId) {
+  const count = calls.get(appId) || 0;
+  calls.delete(appId);
+  return count;
 }
 
 async function post(account, method, params) {
@@ -86,6 +94,8 @@ async function post(account, method, params) {
     console.error(`imou ${method}:`, e.message);
     throw new ImouError("NETWORK", "Imou-র সার্ভারে পৌঁছানো যায়নি, একটু পরে আবার চেষ্টা করুন");
   }
+  // SN1004: a data centre that does not know this App ID cannot charge it.
+  if (String(result?.code) !== "SN1004") calls.set(account.appId, (calls.get(account.appId) || 0) + 1);
   if (String(result?.code) !== "0") throw new ImouError(String(result?.code || "EMPTY"));
   return result.data || {};
 }
@@ -237,4 +247,5 @@ async function sirenOn(account, deviceId, channelId, seconds) {
 
 const sirenOff = (account, deviceId, channelId) => sirenService(account, deviceId, channelId, "stop", {});
 
-module.exports = { sirenOn, sirenOff, sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };
+module.exports = {
+  takeCalls, sirenOn, sirenOff, sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };

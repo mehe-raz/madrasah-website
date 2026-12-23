@@ -1699,7 +1699,17 @@ export const bn = {
     localCodeLabel: "ক্যামেরা এই নেটওয়ার্কেই আছে। ক্যামেরার গায়ের Safety Code একবার দিন",
     localWrongCode: "Safety Code মিলছে না। কয়েকবার ভুল দিলে ক্যামেরা কিছুক্ষণ আটকে যায়, দেখে দিন",
     localUseImou: "Imou দিয়ে দেখুন",
-    localWatching: "সরাসরি একই নেটওয়ার্ক থেকে, Imou-র ডাটা খরচ হচ্ছে না",
+    // Which way the video comes, shown above it
+    routeDirect: "✓ ফ্রি: একই নেটওয়ার্ক থেকে সরাসরি",
+    routeDirectNote: "Imou-র ডাটা খরচ হচ্ছে না, যতক্ষণ খুশি দেখুন",
+    routeImou: "Imou হয়ে আসছে",
+    routeImouNote: "মাসের ফ্রি সীমা থেকে খরচ হচ্ছে",
+    usageTitle: "Imou-র ফ্রি সীমা (এই মাস)",
+    usageVideo: "ভিডিও",
+    usageRequests: "রিকোয়েস্ট",
+    usageReset: "{reset} আবার নতুন করে শুরু",
+    usageOver: "সীমা শেষ। {reset} আবার নতুন করে শুরু",
+    usageNote: "একই ওয়াই-ফাইতে অ্যাপ বা সফটওয়্যারে সরাসরি দেখলে ভিডিওর সীমা কাটে না। এটা আমাদের নিজের গণনা।",
     // Siren alarms (components/CameraAlarms.tsx)
     alarmTitle: "সাইরেন ও অ্যালার্ম",
     alarmHint: "ক্যামেরার সাইরেন নির্দিষ্ট সময়ে নিজে থেকে বাজে। ক্যামেরায় বিদ্যুৎ ও ইন্টারনেট থাকতে হবে।",

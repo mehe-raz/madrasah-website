@@ -1136,6 +1136,15 @@ export interface ImouAccount {
   appId: string;
 }
 
+/** This month's use of Imou's free video and requests, counted by our server. */
+export interface ImouUsage {
+  usedBytes: number;
+  freeBytes: number;
+  usedRequests: number;
+  freeRequests: number;
+  resetsOn: string;
+}
+
 export interface ImouDevice {
   deviceId: string;
   channelId: string;

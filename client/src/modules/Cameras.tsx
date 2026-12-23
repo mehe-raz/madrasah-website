@@ -2,9 +2,10 @@
 // camera management UI. Wires routes/cameras.js (Phase 2) via api.cameras.
 // Phase 7 adds a live-view grid at the top using CameraFeed (hls.js).
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CameraFeed } from "../components/CameraFeed";
 import { CameraAlarms } from "../components/CameraAlarms";
+import { ImouUsageBar } from "../components/ImouUsageBar";
 import { SkeletonCardList } from "../components/Skeleton";
 import { Badge } from "../components/Badge";
 import { Button, Card, Field, Input, Select } from "../components/ui";
@@ -853,6 +854,8 @@ export function Cameras() {
   const [chosenSource, setChosenSource] = useState<CameraSource | null>(null);
   const source = chosenSource ?? (bridges.length > 0 ? "bridge" : "imou");
 
+  const [imouUses, setImouUses] = useState(0);
+  const onImouUse = useCallback(() => setImouUses((n) => n + 1), []);
   const [watchId] = useState(takeWatchRequest);
   const sirenCameras = cameras.filter((cam) => cam.source === "imou" && cam.active);
 
@@ -917,12 +920,14 @@ export function Cameras() {
                 imouDeviceId={cam.imouDeviceId}
                 imouChannelId={cam.imouChannelId}
                 playNow={cam.id === watchId}
+                onImouUse={onImouUse}
               />
             ))}
           </div>
         </>
       )}
 
+      {cameras.some((cam) => cam.source === "imou") && <ImouUsageBar changes={imouUses} />}
       {sirenCameras.length > 0 && <CameraAlarms cameras={sirenCameras} />}
 
       {/* ── Camera management ── */}

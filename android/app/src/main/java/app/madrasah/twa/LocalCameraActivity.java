@@ -3,6 +3,7 @@ package app.madrasah.twa;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -64,6 +65,8 @@ public class LocalCameraActivity extends Activity {
     private LinearLayout codeForm;
     private EditText codeInput;
     private LinearLayout controls;
+    /** Says that this is the free way: directly, without Imou. */
+    private TextView freeBadge;
     private Button quality;
 
     @Override
@@ -125,6 +128,7 @@ public class LocalCameraActivity extends Activity {
             fitPicture();
             show(null);
             controls.setVisibility(View.VISIBLE);
+            freeBadge.setVisibility(View.VISIBLE);
         }));
         video.execute(() -> {
             IOException problem = null;
@@ -145,6 +149,7 @@ public class LocalCameraActivity extends Activity {
     private void failed(boolean wrongCode) {
         stopVideo();
         controls.setVisibility(View.GONE);
+        freeBadge.setVisibility(View.GONE);
         if (wrongCode) {
             codes.saveCode(deviceId, null); // not tried again: the camera locks after several wrong ones
             askCode(getString(R.string.camera_wrong_code));
@@ -284,6 +289,20 @@ public class LocalCameraActivity extends Activity {
         controls.addView(quality);
         controls.setVisibility(View.GONE);
         all.addView(controls, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        freeBadge = new TextView(this);
+        freeBadge.setText(R.string.camera_free);
+        freeBadge.setTextColor(Color.WHITE);
+        freeBadge.setTextSize(13);
+        freeBadge.setPadding(dp(12), dp(6), dp(12), dp(6));
+        GradientDrawable green = new GradientDrawable();
+        green.setColor(0xE6047857);
+        green.setCornerRadius(dp(10));
+        freeBadge.setBackground(green);
+        freeBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        corner.setMargins(dp(8), dp(8), dp(130), 0); // the close button is on the right
+        all.addView(freeBadge, corner);
 
         all.addView(button(getString(R.string.camera_close), v -> finish()),
                 new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END));

@@ -123,6 +123,6 @@ describe("Imou cloud", () => {
     fakeImou({ accessToken, getLiveStreamInfo: { code: "DV1007" } });
     await expect(liveAddress(account, "SN1", "0")).rejects.toThrow("অফলাইন");
     fakeImou({ accessToken, getLiveStreamInfo: { code: "LV1005" }, bindDeviceLive: ok({ liveStatus: 3, streams: [] }) });
-    await expect(liveAddress(account, "SN1", "0")).rejects.toThrow("ডাটা শেষ");
+    await expect(liveAddress(account, "SN1", "0")).rejects.toThrow("ফ্রি সীমা শেষ");
   });
 });

@@ -1678,7 +1678,17 @@ export const en = {
     localCodeLabel: "The camera is on this network. Enter the Safety Code printed on it, once",
     localWrongCode: "The Safety Code is not right. The camera locks for a while after several wrong tries, so check it",
     localUseImou: "Watch through Imou",
-    localWatching: "Directly from this network, no Imou data used",
+    // Which way the video comes, shown above it
+    routeDirect: "✓ Free: directly from this network",
+    routeDirectNote: "No Imou data is used, watch as long as you like",
+    routeImou: "Coming through Imou",
+    routeImouNote: "Using this month's free data",
+    usageTitle: "Imou free limit (this month)",
+    usageVideo: "Video",
+    usageRequests: "Requests",
+    usageReset: "starts again on {reset}",
+    usageOver: "used up, starts again on {reset}",
+    usageNote: "Watching directly on the same Wi-Fi in our app or program uses none of the video limit. This is our own count.",
     // Siren alarms (components/CameraAlarms.tsx)
     alarmTitle: "Siren and alarms",
     alarmHint: "The camera's siren sounds by itself at the set time. The camera needs power and internet.",
