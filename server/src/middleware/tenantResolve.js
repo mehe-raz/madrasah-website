@@ -186,6 +186,10 @@ async function tenantResolve(req, res, next) {
     if (!institution) {
       const host = (req.hostname || "").toLowerCase();
       if (host) institution = await registryDb.getInstitutionByDomain(host);
+      // Behind the Vercel site (client/vercel.json forwards /api here) the
+      // hostname above may be the site's own; Host is then this server's.
+      const direct = (req.get("host") || "").split(":")[0].toLowerCase();
+      if (!institution && direct && direct !== host) institution = await registryDb.getInstitutionByDomain(direct);
     }
   } catch (err) {
     return next(err);
