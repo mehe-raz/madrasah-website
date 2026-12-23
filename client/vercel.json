@@ -1,5 +1,10 @@
 {
+  "buildCommand": "VITE_API_URL=/api npm run build",
   "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://madrasah-website.onrender.com/api/$1"
+    },
     {
       "source": "/(.*)",
       "destination": "/index.html"
