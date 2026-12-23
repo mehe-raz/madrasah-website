@@ -90,6 +90,7 @@ android {
             "string",
             "asset_statements",
             """[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"web","site":"https://$siteHost"}}]"""
+                .replace("\"", "\\\"") // aapt নইলে উদ্ধৃতি-চিহ্ন ফেলে দেয়, JSON ভেঙে যায়
         )
         resValue("color", "theme_color", setting("THEME_COLOR"))
         resValue("color", "background_color", setting("BACKGROUND_COLOR"))

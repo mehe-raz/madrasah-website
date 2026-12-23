@@ -20,6 +20,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:manageSpaceActivity="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Translucent.NoTitleBar">
 
@@ -60,6 +61,16 @@
                     android:pathPrefix="${linkPathPrefix}"
                     android:scheme="https" />
             </intent-filter>
+        </activity>
+
+        <!-- বাদ দেওয়া যাবে না: LauncherActivity সাইট খোলার পর এই activity চালু/বন্ধ করে;
+             manifest-এ না থাকলে Android IllegalArgumentException দেয় ও অ্যাপ ক্র্যাশ করে। -->
+        <activity
+            android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
+            android:exported="false">
+            <meta-data
+                android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL"
+                android:value="${launchUrl}" />
         </activity>
 
         <!-- ওয়েব-পুশ নোটিফিকেশন অ্যাপের নামে দেখানোর জন্য (Chrome → এই সার্ভিস) -->
