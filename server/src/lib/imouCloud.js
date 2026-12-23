@@ -11,7 +11,13 @@
  */
 const crypto = require("crypto");
 
-const REGIONS = ["sg", "fk", "or"];
+// "intl" is what Imou's own Home Assistant integration uses for most accounts.
+const HOSTS = {
+  intl: "openapi.easy4ip.com",
+  sg: "openapi-sg.easy4ip.com",
+  fk: "openapi-fk.easy4ip.com",
+  or: "openapi-or.easy4ip.com",
+};
 const SD_STREAM = 1; // 0 = HD, 1 = SD (small picture, saves the free data)
 const TOKEN_GONE = new Set(["TK1002", "TK1003"]);
 const NO_LIVE_YET = new Set(["LV1002", "LV1005"]);
@@ -57,7 +63,7 @@ async function post(account, method, params) {
   const nonce = crypto.randomUUID();
   let result;
   try {
-    const response = await fetch(`https://openapi-${account.region}.easy4ip.com/openapi/${method}`, {
+    const response = await fetch(`https://${HOSTS[account.region]}/openapi/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -105,7 +111,7 @@ async function call(account, method, params) {
 /** The data centre this App ID works in. Throws the most useful error if none. */
 async function findRegion(appId, appSecret) {
   let failure = null;
-  for (const region of REGIONS) {
+  for (const region of Object.keys(HOSTS)) {
     try {
       await accessToken({ appId, appSecret, region });
       return region;

@@ -9,7 +9,8 @@ let calls;
 function fakeImou(routes) {
   calls = [];
   vi.stubGlobal("fetch", async (url, init) => {
-    const [, region, method] = url.match(/^https:\/\/openapi-(\w+)\.easy4ip\.com\/openapi\/(.+)$/);
+    const [, code, method] = url.match(/^https:\/\/openapi(?:-(\w+))?\.easy4ip\.com\/openapi\/(.+)$/);
+    const region = code || "intl";
     const body = JSON.parse(init.body);
     calls.push({ region, method, body });
     const route = routes[method];
@@ -33,6 +34,12 @@ describe("Imou cloud", () => {
     fakeImou({ accessToken: ({ region }) => (region === "or" ? ok({ accessToken: "At_1", expireTime: 259176 }) : { code: "SN1004" }) });
     expect(await findRegion("lcdTEST", "secret-value")).toBe("or");
     expect(JSON.stringify(calls)).not.toContain("secret-value");
+  });
+
+  it("tries the address most accounts use first", async () => {
+    fakeImou({ accessToken: ok({ accessToken: "At_1", expireTime: 259176 }) });
+    expect(await findRegion("lcdTEST", "secret-value")).toBe("intl");
+    expect(calls).toHaveLength(1);
   });
 
   it("says which of the two values is wrong", async () => {

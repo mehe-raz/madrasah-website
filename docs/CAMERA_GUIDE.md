@@ -16,7 +16,10 @@ Admin ও Super Admin দেখতে পারেন।
 ## ভাগ ১: Imou সরাসরি
 
 1. কম্পিউটারে `open.imoulife.com` খুলুন। Imou অ্যাপে যে অ্যাকাউন্ট, সেটা দিয়েই ঢুকুন।
-2. নিজের App তৈরি করুন। "My App" অংশে **App ID** ও **App Secret** পাবেন।
+2. `open.imoulife.com/consoleNew/resourceManage/myResource` খুলুন। Developer Profile
+   ফর্ম আসবে: Individual, H5/Web, Smart Home, নামে শুধু ইংরেজি অক্ষর। (App Information
+   পাতার পুরোনো ফর্মে "Parameter Missing" আসে।) তারপর **My App → App Information**-এ
+   **AppId**; **AppSecret** দেখতে চোখের চিহ্নে চেপে Imou-র পাসওয়ার্ড দিন।
 3. আমাদের **ক্যামেরা** পাতায় "ক্যামেরা কীভাবে যুক্ত হবে" ঘরে **Imou সরাসরি** রাখুন,
    App ID ও App Secret বসিয়ে **যুক্ত করুন** চাপুন।
 4. তালিকা থেকে ক্যামেরা বেছে **ক্যামেরা যোগ করুন**, তারপর ওপরে **দেখুন** চাপুন।
