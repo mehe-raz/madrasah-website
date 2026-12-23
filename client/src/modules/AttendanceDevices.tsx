@@ -269,6 +269,7 @@ export function AttendanceDevices() {
       sent: t.attendanceDevices.cmdStatusSent,
       done: t.attendanceDevices.cmdStatusDone,
       failed: t.attendanceDevices.cmdStatusFailed,
+      superseded: t.attendanceDevices.cmdStatusSuperseded,
     })[status];
 
   const showKioskLink = async (device: AttendanceDevice) => {

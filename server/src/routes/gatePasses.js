@@ -78,6 +78,11 @@ router.post("/", validate(gatePassCreateSchema), async (req, res) => {
   if (!student) return res.status(404).json({ error: "শিক্ষার্থী খুঁজে পাওয়া যায়নি" });
   if (outOfScope(req, student.class)) return res.status(403).json({ error: OUT_OF_SCOPE_ERROR });
 
+  const access = await db.get('SELECT mode FROM gate_access WHERE "personType" = \'student\' AND "personId" = $1', [student.id]);
+  if (access?.mode === "blocked") {
+    return res.status(409).json({ error: "এই শিক্ষার্থীকে গেটে ব্লক করা আছে — আগে “গেটের নিয়ম” পাতায় ব্লক তুলুন" });
+  }
+
   const now = Date.now();
   const window = buildPassWindow({ now, minutes, limits: await readPassLimits() });
   if (window.error === "too_long") {

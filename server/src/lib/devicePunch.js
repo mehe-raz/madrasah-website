@@ -107,15 +107,20 @@ async function savePunch({ table, column, personId, resolveShift, device, identi
     `SELECT id FROM attendance_logs WHERE "${column}" = $1 AND "deviceId" = $2 AND "punchAt" = $3`,
     [personId, device.id, punchAt]
   );
-  if (duplicate) return { duplicate: true, firstToday: false };
-
-  await db.run(
-    `INSERT INTO attendance_logs ("${column}", "deviceId", "punchAt", direction, method, identifier)
-     VALUES ($1, $2, $3, NULL, $4, $5)`,
-    [personId, device.id, punchAt, identifierType, identifier]
-  );
-
   const date = bdDate(punchAt);
+  const row = await db.get(`SELECT "entryTime" FROM ${table} WHERE "${column}" = $1 AND date = $2`, [personId, date]);
+  // A resent punch is ignored — unless its attendance row was never written
+  // (the first try failed half way), in which case it is written now.
+  if (duplicate && row?.entryTime) return { duplicate: true, firstToday: false };
+
+  if (!duplicate) {
+    await db.run(
+      `INSERT INTO attendance_logs ("${column}", "deviceId", "punchAt", direction, method, identifier)
+       VALUES ($1, $2, $3, NULL, $4, $5)`,
+      [personId, device.id, punchAt, identifierType, identifier]
+    );
+  }
+
   const { start, end } = bdDayRange(date);
   const day = await db.get(
     `SELECT COUNT(*)::int AS count, MIN("punchAt") AS first, MAX("punchAt") AS last
@@ -124,20 +129,20 @@ async function savePunch({ table, column, personId, resolveShift, device, identi
   );
   const exitTime = day.count > 1 ? day.last : null;
 
-  if (day.first === punchAt) {
-    const status = computeEntryStatus(punchAt, await resolveShift());
+  if (!row || duplicate || day.first === punchAt) {
+    const status = computeEntryStatus(day.first, await resolveShift());
     await db.run(
       `INSERT INTO ${table} ("${column}", date, status, "entryTime", "exitTime")
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT ("${column}", date) DO UPDATE SET status = EXCLUDED.status,
          "entryTime" = EXCLUDED."entryTime", "exitTime" = COALESCE(EXCLUDED."exitTime", ${table}."exitTime")`,
-      [personId, date, status, punchAt, exitTime]
+      [personId, date, status, day.first, exitTime]
     );
   } else {
     await db.run(`UPDATE ${table} SET "exitTime" = $3 WHERE "${column}" = $1 AND date = $2`, [personId, date, exitTime]);
   }
 
-  return { duplicate: false, firstToday: day.count === 1 };
+  return { duplicate: !!duplicate, firstToday: !duplicate && day.count === 1 };
 }
 
 // A "your child has arrived" SMS hours after the fact would only confuse.

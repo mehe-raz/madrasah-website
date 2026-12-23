@@ -102,12 +102,9 @@ function extractCommKey(req) {
 // and confirms the institution still has access (not suspended/expired —
 // registryDb.isAccessAllowed(), the same check tenantResolve.js applies to
 // every normal request). Returns { entry, institution } on success or null
-// on any failure — callers always still reply "OK" either way (plan doc
-// section 3.2's "punch গ্রহণের আগে ... মিলিয়ে দেখা বাধ্যতামূলক" is about
-// gating the actual DB write, not the protocol-level ack) so a real device
-// never gets stuck retrying against an unfamiliar error response, and an
-// unauthenticated caller can't distinguish "wrong key" from "unknown
-// deviceId" by the response alone.
+// on any failure. An unsaved ATTLOG push gets an error reply so the device
+// keeps the punches; the reply is the same for every reason, so a caller
+// can't distinguish "wrong key" from "unknown deviceId".
 async function authenticateIngestRequest(req) {
   const deviceId = extractDeviceId(req);
   if (!deviceId) return null;
@@ -201,11 +198,13 @@ router.post("/cdata", async (req, res) => {
     const lines = body.split(/\r?\n/).filter((l) => l.trim());
     const auth = await authenticateIngestRequest(req);
 
+    let accepted = false;
+    let failed = 0;
     if (auth) {
-      let failed = 0;
       await withDeviceTenant(auth, async () => {
         const device = await lookupTenantDevice(auth.entry.device_id);
-        if (!device) return; // deactivated tenant-side after registry sync — skip silently
+        if (!device) return; // deactivated tenant-side after registry sync
+        accepted = true;
         await touchDeviceSeen(device.deviceId);
         for (const line of lines) {
           const fields = line.split("\t");
@@ -219,18 +218,17 @@ router.post("/cdata", async (req, res) => {
           }
         }
       });
-      // An error reply makes the device resend; duplicates are ignored.
-      if (failed) return res.status(500).type("text/plain").send("ERROR");
-    } else {
+    }
+
+    // Never "OK" for punches that were not saved: the device would drop them.
+    if (!accepted) {
       console.warn(
         `[device-ingest] rejected ATTLOG push: unknown/unauthenticated device (SN=${req.query.SN || req.query.sn || "?"})`
       );
+      return res.status(401).type("text/plain").send("ERROR");
     }
-
-    // Always ack "OK: <count>" even when unauthenticated — never reveals
-    // the auth failure to the caller (see authenticateIngestRequest()'s
-    // comment) and avoids the device retrying indefinitely against an
-    // unfamiliar error response.
+    // An error reply makes the device resend; duplicates are ignored.
+    if (failed) return res.status(500).type("text/plain").send("ERROR");
     return res.type("text/plain").send(`OK: ${lines.length}`);
   }
 

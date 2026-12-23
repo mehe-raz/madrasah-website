@@ -20,8 +20,9 @@ const BATCH_SIZE = 5;
 // Adds one command per active device. `supersede` = { field } removes older
 // still-PENDING commands of the same type whose payload[field] is equal (so
 // "gate open" then "gate closed" before the machine polled sends only the
-// last state, and a pass revert replaces an unsent grant). Already-sent
-// commands are never touched. Returns the number of commands queued.
+// last state). An older one already sent but not yet acknowledged is marked
+// 'superseded', so it is never re-sent after the newer one. Returns the
+// number of commands queued.
 async function enqueueForActiveDevices({ type, payload, supersede }) {
   const devices = await db.all("SELECT id FROM attendance_devices WHERE active = true");
   const now = new Date().toISOString();
@@ -31,6 +32,11 @@ async function enqueueForActiveDevices({ type, payload, supersede }) {
         `DELETE FROM device_commands
           WHERE "deviceId" = $1 AND status = 'pending' AND type = $2 AND payload::jsonb ->> $3 = $4`,
         [device.id, type, supersede.field, String(payload[supersede.field])]
+      );
+      await db.run(
+        `UPDATE device_commands SET status = 'superseded', "doneAt" = $1
+          WHERE "deviceId" = $2 AND status = 'sent' AND type = $3 AND payload::jsonb ->> $4 = $5`,
+        [now, device.id, type, supersede.field, String(payload[supersede.field])]
       );
     }
     await db.run(

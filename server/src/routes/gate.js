@@ -23,7 +23,7 @@ const {
   TIME_RE,
 } = require("../lib/gateRules");
 const { readGateState, writeGateState, closeStaleGateSafely } = require("../lib/gateState");
-const { syncGateState } = require("../lib/gateMachineSync");
+const { syncGateState, syncPersonGroup } = require("../lib/gateMachineSync");
 const { machineQueueStats } = require("../lib/deviceCommands");
 const { bdDate, bdTime } = require("../lib/bdTime");
 const { recordAudit } = require("../lib/auditLog");
@@ -176,6 +176,12 @@ router.put("/schedule", validate(gateScheduleSchema), async (req, res) => {
 router.put("/staff-default", validate(gateStaffDefaultSchema), async (req, res) => {
   const { mode } = req.body;
   await writeSetting("gateStaffDefault", mode);
+  // Tell the machine about every staff member who follows the default.
+  const followers = await db.all(
+    `SELECT id FROM staff st WHERE status = 'Active'
+        AND NOT EXISTS (SELECT 1 FROM gate_access g WHERE g."personType" = 'staff' AND g."personId" = st.id)`
+  );
+  for (const { id } of followers) await syncPersonGroup("staff", id);
   await recordAudit({
     action: "gate.staffDefault.updated",
     actor: req.user,
@@ -222,6 +228,12 @@ router.put("/access", validate(gateAccessSetSchema), async (req, res) => {
     );
   }
 
+  // A block also ends any running leave pass; then the machine is told.
+  if (personType === "student" && mode === "blocked") {
+    await db.run(`UPDATE leave_passes SET status = 'cancelled' WHERE "studentId" = $1 AND status = 'active'`, [personId]);
+  }
+  const machineQueued = await syncPersonGroup(personType, personId);
+
   await recordAudit({
     action: "gate.access.updated",
     actor: req.user,
@@ -231,7 +243,7 @@ router.put("/access", validate(gateAccessSetSchema), async (req, res) => {
     details: { personType, personId, mode },
   });
 
-  res.json({ personType, personId, mode, name: person.name });
+  res.json({ personType, personId, mode, name: person.name, machineQueued });
 });
 
 module.exports = router;

@@ -1133,6 +1133,7 @@ export const en = {
     cmdStatusSent: "Sent",
     cmdStatusDone: "Done",
     cmdStatusFailed: "Failed",
+    cmdStatusSuperseded: "Replaced by a newer one",
     subtitle: "Connect and manage fingerprint/card attendance devices",
     loadFailed: "Failed to load",
     formTitle: "Add a new device",

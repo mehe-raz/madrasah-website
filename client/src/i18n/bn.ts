@@ -1146,6 +1146,7 @@ export const bn = {
     cmdStatusSent: "পাঠানো হয়েছে",
     cmdStatusDone: "সম্পন্ন",
     cmdStatusFailed: "ব্যর্থ",
+    cmdStatusSuperseded: "বাতিল (নতুন নির্দেশ এসেছে)",
     subtitle: "ফিঙ্গারপ্রিন্ট/কার্ড হাজিরা ডিভাইস কানেক্ট ও ম্যানেজ করুন",
     loadFailed: "লোড করতে ব্যর্থ হয়েছে",
     formTitle: "নতুন ডিভাইস যোগ করুন",

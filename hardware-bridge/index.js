@@ -168,8 +168,11 @@ async function forwardPunch({ identifier, punchedAt }) {
     } else {
       console.log(`[bridge] punch forwarded for identifier="${identifier}": ${data.student?.name ?? "matched"}`);
     }
-    // false = keep in the queue and try again (server down or busy).
-    return res.status < 500 && res.status !== 429;
+    // false = keep in the queue and try again: server down or busy, wrong
+    // key or suspended account, or a wrong address (404 without our JSON).
+    // Only a punch the server has really judged leaves the queue.
+    if ([401, 403, 408, 429].includes(res.status) || (res.status === 404 && !data.error)) return false;
+    return res.status < 500;
   } catch (err) {
     console.error(`[bridge] punch forward failed for identifier="${identifier}":`, err.message);
     return false;

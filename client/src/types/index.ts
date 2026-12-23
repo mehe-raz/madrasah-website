@@ -1015,7 +1015,7 @@ export type DeviceConnection = "never" | "online" | "stale";
 export interface DeviceCommandRow {
   id: number;
   type: string;
-  status: "pending" | "sent" | "done" | "failed";
+  status: "pending" | "sent" | "done" | "failed" | "superseded";
   attempts: number;
   createdAt: string;
   sentAt: string | null;

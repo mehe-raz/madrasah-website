@@ -6,34 +6,31 @@
 // replaying it would put the machine in the wrong state. So:
 //   * failed gate time-zone commands are dropped and the CURRENT gate state is
 //     sent again (forced);
-//   * failed "move to group 1" (pass) commands whose pass is no longer active
-//     are dropped and the student is sent back to the student group instead;
-//   * everything else (reverts, still-valid grants) is re-queued unchanged.
+//   * failed group moves (pass, block, allow) are dropped and each person is
+//     sent the group they belong in NOW;
+//   * everything else is re-queued unchanged.
 // Returns how many commands it re-queued/replaced.
 
 const db = require("../db");
-const { GROUP, TYPES } = require("./zktecoCommands");
-const { ensureGateState, queuePassRevert } = require("./gateMachineSync");
+const { TYPES } = require("./zktecoCommands");
+const { ensureGateState, syncPersonGroup } = require("./gateMachineSync");
 
 async function retryFailedCommands(deviceDbId, now = Date.now()) {
-  const nowIso = new Date(now).toISOString();
   let count = 0;
 
-  // 1. stale passes: failed grants without an active pass
-  const stale = await db.all(
-    `SELECT c.id, (c.payload::jsonb ->> 'studentId')::int AS "studentId"
-       FROM device_commands c
-      WHERE c."deviceId" = $1 AND c.status = 'failed' AND c.type = $2
-        AND c.payload::jsonb ->> 'groupNo' = $3
-        AND NOT EXISTS (
-          SELECT 1 FROM leave_passes p
-           WHERE p."studentId" = (c.payload::jsonb ->> 'studentId')::int
-             AND p.status = 'active' AND p."validUntil" > $4)`,
-    [deviceDbId, TYPES.USER_GROUP, String(GROUP.ALWAYS), nowIso]
+  // 1. group moves: replace with each person's current group
+  const moves = await db.all(
+    `DELETE FROM device_commands WHERE "deviceId" = $1 AND status = 'failed' AND type = $2 RETURNING payload`,
+    [deviceDbId, TYPES.USER_GROUP]
   );
-  for (const row of stale) {
-    await db.run("DELETE FROM device_commands WHERE id = $1", [row.id]);
-    if (row.studentId) await queuePassRevert(row.studentId);
+  const people = new Map();
+  for (const { payload } of moves) {
+    const { studentId, staffId } = JSON.parse(payload);
+    if (studentId) people.set(`student:${studentId}`, ["student", studentId]);
+    else if (staffId) people.set(`staff:${staffId}`, ["staff", staffId]);
+  }
+  for (const [personType, personId] of people.values()) {
+    await syncPersonGroup(personType, personId, now);
     count++;
   }
 
