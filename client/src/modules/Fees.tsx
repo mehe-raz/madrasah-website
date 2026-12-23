@@ -370,9 +370,9 @@ export function Fees() {
             )}
             {dueTotalPages > 1 && (
               <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 10, marginTop: 12 }}>
-                <Button variant="outline" onClick={() => setDuePage((p) => Math.max(1, p - 1))} disabled={duePage <= 1}>Prev</Button>
+                <Button variant="outline" onClick={() => setDuePage((p) => Math.max(1, p - 1))} disabled={duePage <= 1}>{t.common.prev}</Button>
                 <span style={{ fontSize: 13, color: C.muted }}>{duePage} / {dueTotalPages}</span>
-                <Button variant="outline" onClick={() => setDuePage((p) => Math.min(dueTotalPages, p + 1))} disabled={duePage >= dueTotalPages}>Next</Button>
+                <Button variant="outline" onClick={() => setDuePage((p) => Math.min(dueTotalPages, p + 1))} disabled={duePage >= dueTotalPages}>{t.common.next}</Button>
               </div>
             )}
           </RecordCardList>
@@ -403,9 +403,9 @@ export function Fees() {
           </table>
           {dueTotalPages > 1 && (
             <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 10, padding: "12px 0" }}>
-              <Button variant="outline" onClick={() => setDuePage((p) => Math.max(1, p - 1))} disabled={duePage <= 1}>Prev</Button>
+              <Button variant="outline" onClick={() => setDuePage((p) => Math.max(1, p - 1))} disabled={duePage <= 1}>{t.common.prev}</Button>
               <span style={{ fontSize: 13, color: C.muted }}>{duePage} / {dueTotalPages}</span>
-              <Button variant="outline" onClick={() => setDuePage((p) => Math.min(dueTotalPages, p + 1))} disabled={duePage >= dueTotalPages}>Next</Button>
+              <Button variant="outline" onClick={() => setDuePage((p) => Math.min(dueTotalPages, p + 1))} disabled={duePage >= dueTotalPages}>{t.common.next}</Button>
             </div>
           )}
         </div>

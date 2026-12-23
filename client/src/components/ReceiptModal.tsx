@@ -1,4 +1,5 @@
 import { useAppSettings, useLanguage } from "../context/AppSettingsContext";
+import { escapeHtml } from "../lib/escapeHtml";
 import { fmt } from "../lib/fmt";
 import { Icons } from "../lib/icons";
 import { C } from "../theme/colors";
@@ -13,35 +14,36 @@ export function ReceiptModal({ payment, onClose }: ReceiptModalProps) {
   const { settings } = useAppSettings();
   const { t } = useLanguage();
 
+  const rows: [string, string][] = [
+    [t.income.receiptNo, payment.receipt],
+    ...(payment.category ? [[t.common.category, t.income.categoryNames[payment.category] || payment.category] as [string, string]] : []),
+    [payment.category ? t.common.note : t.income.student, payment.student],
+    ...(payment.roll && payment.roll !== "-" ? [[t.income.receiptRoll, payment.roll] as [string, string]] : []),
+    [t.common.amount, fmt(payment.amount)],
+    [t.common.date, payment.date],
+    [t.common.method, t.income.methodNames[payment.method] || payment.method],
+    [t.common.status, t.income.statusNames[payment.status] || payment.status],
+  ];
+
   const receiptHtml = () => {
-    const rows = [
-      ["Receipt No", payment.receipt],
-      ...(payment.category ? [["Category", payment.category]] : []),
-      [payment.category ? "Details" : "Student", payment.student],
-      ...(payment.roll && payment.roll !== "-" ? [["Roll", payment.roll]] : []),
-      ["Amount", fmt(payment.amount)],
-      ["Date", payment.date],
-      ["Method", payment.method],
-      ["Status", payment.status],
-    ];
     const rowsHtml = rows
       .map(
         ([k, v]) =>
-          `<tr><td style="padding:6px 0;color:#64748b">${k}</td><td style="padding:6px 0;text-align:right;font-weight:600">${v}</td></tr>`
+          `<tr><td style="padding:6px 0;color:#64748b">${escapeHtml(k)}</td><td style="padding:6px 0;text-align:right;font-weight:600">${escapeHtml(v)}</td></tr>`
       )
       .join("");
-    return `<!DOCTYPE html><html><head><title>Receipt ${payment.receipt}</title>
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(payment.receipt)}</title>
       <style>body{font-family:Arial,sans-serif;padding:24px;max-width:400px;margin:0 auto}
       h1{font-size:18px;text-align:center} table{width:100%;border-collapse:collapse}
       .logo{display:block;max-height:64px;max-width:90px;margin:0 auto 10px}
       .footer{text-align:center;font-size:11px;color:#64748b;margin-top:16px}</style></head>
       <body>
-      ${settings.logo ? `<img class="logo" src="${settings.logo}" alt="">` : ""}
-      <h1>${settings.name}</h1>
-      <p style="text-align:center;font-size:12px;color:#64748b">${settings.address}<br>${settings.phone}</p>
-      <h2 style="text-align:center;font-size:14px;color:#0d9488">Fee Receipt</h2>
+      ${settings.logo ? `<img class="logo" src="${escapeHtml(settings.logo)}" alt="">` : ""}
+      <h1>${escapeHtml(settings.name)}</h1>
+      <p style="text-align:center;font-size:12px;color:#64748b">${escapeHtml(settings.address)}<br>${escapeHtml(settings.phone)}</p>
+      <h2 style="text-align:center;font-size:14px;color:#0d9488">${escapeHtml(t.income.receiptTitle)}</h2>
       <table>${rowsHtml}</table>
-      <p class="footer">${settings.footer}</p>
+      <p class="footer">${escapeHtml(settings.footer)}</p>
       </body></html>`;
   };
 
@@ -60,17 +62,6 @@ export function ReceiptModal({ payment, onClose }: ReceiptModalProps) {
       w.print();
     };
   };
-
-  const rows = [
-    ["Receipt No", payment.receipt],
-    ...(payment.category ? [["Category", payment.category]] : []),
-    [payment.category ? "Details" : "Student", payment.student],
-    ...(payment.roll && payment.roll !== "-" ? [["Roll", payment.roll]] : []),
-    ["Amount", fmt(payment.amount)],
-    ["Date", payment.date],
-    ["Method", payment.method],
-    ["Status", payment.status],
-  ] as const;
 
   return (
     <div
@@ -101,7 +92,7 @@ export function ReceiptModal({ payment, onClose }: ReceiptModalProps) {
             <h3 style={{ fontSize: 16, fontWeight: 700, color: C.text }}>{settings.name}</h3>
             <p style={{ fontSize: 12, color: C.muted }}>{settings.address}</p>
             <hr style={{ border: "none", borderTop: `1px solid ${C.border}`, margin: "12px 0" }} />
-            <h4 style={{ fontSize: 14, fontWeight: 600, color: C.teal, margin: 0 }}>Fee Receipt</h4>
+            <h4 style={{ fontSize: 14, fontWeight: 600, color: C.teal, margin: 0 }}>{t.income.receiptTitle}</h4>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13 }}>
             {rows.map(([k, v]) => (

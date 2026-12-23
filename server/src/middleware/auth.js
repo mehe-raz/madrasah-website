@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 
 const JWT_SECRET = process.env.JWT_SECRET || "madrasah-erp-change-in-production-min-32-chars!!";
@@ -8,6 +9,18 @@ function validateAuthConfig() {
       throw new Error("JWT_SECRET must be set to a strong 32+ character value in production");
     }
   }
+}
+
+// Short fingerprint of the stored password hash, kept in staff tokens: changing or
+// resetting the password changes it, which signs out every older session.
+function passwordStamp(passwordHash) {
+  return crypto.createHmac("sha256", JWT_SECRET).update(String(passwordHash)).digest("hex").slice(0, 16);
+}
+
+// Tokens issued before this check existed carry no stamp; they stay valid until
+// their own 7-day expiry so nobody is signed out by the update itself.
+function isPasswordCurrent(payload, row) {
+  return !payload.pwd || payload.pwd === passwordStamp(row.passwordHash);
 }
 
 // institution is optional and only ever passed by callers running under
@@ -28,6 +41,7 @@ function validateAuthConfig() {
 // institution it was issued for closes that hole.
 function signToken(user, institution) {
   const payload = { id: user.id, email: user.email, role: user.role, name: user.name };
+  if (user.passwordHash) payload.pwd = passwordStamp(user.passwordHash);
   if (institution) {
     payload.institutionId = institution.id;
     payload.institutionCode = institution.code;
@@ -88,15 +102,15 @@ async function requireAuth(req, res, next) {
   try {
     // Required here (not at the top) so signToken() users don't need a database.
     const db = require("../db");
-    user = await db.get("SELECT id, name, email, role FROM users WHERE id = $1", [payload.id]);
+    user = await db.get('SELECT id, name, email, role, "passwordHash" FROM users WHERE id = $1', [payload.id]);
   } catch (err) {
     // 503, not 401: a database hiccup must not log everyone out.
     console.error("requireAuth user lookup failed:", err.message);
     return res.status(503).json({ error: "Service temporarily unavailable" });
   }
-  if (!user) return res.status(401).json({ error: "Session expired" });
+  if (!user || !isPasswordCurrent(payload, user)) return res.status(401).json({ error: "Session expired" });
   req.user = { ...payload, name: user.name, email: user.email, role: user.role };
   next();
 }
 
-module.exports = { signToken, requireAuth, verifyRequestToken, JWT_SECRET, validateAuthConfig };
+module.exports = { signToken, isPasswordCurrent, requireAuth, verifyRequestToken, JWT_SECRET, validateAuthConfig };

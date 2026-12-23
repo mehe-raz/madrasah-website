@@ -19,7 +19,7 @@
 
 const express = require("express");
 const bcrypt = require("bcryptjs");
-const rateLimit = require("express-rate-limit");
+const { clientLimiter, edgeLimiter } = require("../lib/clientIp");
 const registryDb = require("../registryDb");
 const tenantProvision = require("../tenantProvision");
 const migrateTenants = require("../migrateTenants");
@@ -39,7 +39,7 @@ const router = express.Router();
 // Mirrors the reasoning behind routes/auth.js's loginLimiter: IP-based,
 // only failed attempts count, so normal repeated use by the (few) platform
 // admins is never penalized.
-const platformLoginLimiter = rateLimit({
+const platformLoginLimiter = clientLimiter({
   windowMs: 15 * 60 * 1000,
   max: 20,
   standardHeaders: true,
@@ -48,11 +48,18 @@ const platformLoginLimiter = rateLimit({
   message: { error: "Too many failed login attempts. Please try again later." },
 });
 
+const platformLoginEdgeLimiter = edgeLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  skipSuccessfulRequests: true,
+  message: { error: "Too many failed login attempts. Please try again later." },
+});
+
 function publicAdmin(row) {
   return { id: row.id, name: row.name, email: row.email, role: row.role || "super_admin" };
 }
 
-router.post("/auth/login", platformLoginLimiter, async (req, res) => {
+router.post("/auth/login", platformLoginEdgeLimiter, platformLoginLimiter, async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ error: "Email and password are required" });

@@ -316,6 +316,8 @@ type ClassPostBody = {
     guardianStudentIds?: number[];
   };
 
+let publicSettingsRequest: Promise<PublicSettings> | null = null;
+
 export const api = {
   health: () => request<{ ok: boolean }>("/health"),
 
@@ -896,7 +898,13 @@ export const api = {
 
   // Public: no login required. Institution name/logo/address/phone/email/
   // footer for the logged-out visitor page — see PublicSettings type.
-  getPublicSettings: () => request<PublicSettings>("/public/settings"),
+  // The first screen asks for this from two places at once; both share one request.
+  getPublicSettings: () => {
+    publicSettingsRequest ??= request<PublicSettings>("/public/settings").finally(() => {
+      publicSettingsRequest = null;
+    });
+    return publicSettingsRequest;
+  },
 
   // Public: no login required. Today's namaz timings + Hijri/Bangla date
   // for the dashboard prayer-times widget — used by both the staff/admin
@@ -1010,6 +1018,18 @@ export const api = {
         studentName: string;
         studentRoll: string;
         studentClass: string;
+      }>;
+      unverifiedLinks?: Array<{
+        guardianId: number;
+        studentId: number;
+        createdAt: string;
+        guardianName: string;
+        mobile: string | null;
+        email: string | null;
+        studentName: string;
+        studentRoll: string;
+        studentClass: string;
+        studentGuardianMobile: string | null;
       }>;
     }>("/guardian-approvals/pending"),
 

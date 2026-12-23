@@ -386,7 +386,7 @@ export function Attendance() {
       )}
 
       <div className="table-wrap" style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, overflow: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 560 }}>
+        <table className="att-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 560 }}>
           <thead>
             <tr style={{ background: C.slateL }}>
               {["#", t.attendance.select, t.attendance.roll, t.attendance.name, t.attendance.class, t.attendance.dept, t.attendance.status, t.attendance.entryTimeLabel, t.attendance.exitTimeLabel, ...(canGiveLeave && isToday ? [t.attendance.leavePass] : [])].map((h) => (
@@ -397,23 +397,23 @@ export function Attendance() {
           <tbody>
             {att.map((s, i) => (
               <tr key={s.id} style={{ borderBottom: `1px solid ${C.border}`, background: i % 2 === 0 ? C.card : "var(--row-alt)" }}>
-                <td style={{ padding: "10px 14px", color: C.muted }}>{i + 1}</td>
+                <td className="att-table__skip" style={{ padding: "10px 14px", color: C.muted }}>{i + 1}</td>
                 <td style={{ padding: "10px 14px" }}>
-                  <input type="checkbox" checked={selectedIds.has(s.id)} onChange={() => toggleSelected(s.id)} />
+                  <input type="checkbox" aria-label={`${t.attendance.select}: ${s.name}`} checked={selectedIds.has(s.id)} onChange={() => toggleSelected(s.id)} />
                 </td>
                 <td style={{ padding: "10px 14px", fontWeight: 600, color: C.muted }}>{s.roll}</td>
                 <td style={{ padding: "10px 14px", fontWeight: 600, color: C.text }}>{s.name}</td>
                 <td style={{ padding: "10px 14px", color: C.muted }}>{classTreeLabel(classTree, s.class)}</td>
-                <td style={{ padding: "10px 14px" }}><Badge label={deptLabel(s.dept)} color={C.teal} /></td>
-                <td style={{ padding: "10px 14px" }}>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <td className="att-table__skip" style={{ padding: "10px 14px" }}><Badge label={deptLabel(s.dept)} color={C.teal} /></td>
+                <td className="att-table__full" style={{ padding: "10px 14px" }}>
+                  <div className="att-status" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                     {["উপস্থিত", "অনুপস্থিত", "দেরিতে"].map((v) => {
                       const active = s.att === v;
                       const col = v === "উপস্থিত" ? C.emerald : v === "অনুপস্থিত" ? C.rose : C.amber;
                       const colL = v === "উপস্থিত" ? C.emeraldL : v === "অনুপস্থিত" ? C.roseL : C.amberL;
                       const colD = v === "উপস্থিত" ? C.emeraldD : v === "অনুপস্থিত" ? C.roseD : C.amberD;
                       return (
-                        <button key={v} type="button" onClick={() => toggle(s.id, v)} style={{ border: `1px solid ${active ? col : C.border}40`, background: active ? colL : "transparent", color: active ? colD : C.muted, borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontSize: 12, fontWeight: active ? 700 : 400 }}>
+                        <button key={v} type="button" onClick={() => toggle(s.id, v)} style={{ border: `1px solid ${active ? col : C.border}`, background: active ? colL : "transparent", color: active ? colD : C.muted, borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontSize: 12, fontWeight: active ? 700 : 400 }}>
                           {v}
                         </button>
                       );
@@ -428,24 +428,26 @@ export function Attendance() {
                     )}
                   </div>
                 </td>
-                <td style={{ padding: "10px 14px" }}>
+                <td className="att-table__half" data-label={t.attendance.entryTimeLabel} style={{ padding: "10px 14px" }}>
                   <input
                     type="time"
+                    aria-label={`${t.attendance.entryTimeLabel}: ${s.name}`}
                     value={entryInputs[s.id] || ""}
                     onChange={(e) => setEntryInputs({ ...entryInputs, [s.id]: e.target.value })}
                     style={{ border: `1px solid ${C.border}`, borderRadius: 7, padding: "5px 8px", fontSize: 13, color: C.text, background: C.card }}
                   />
                 </td>
-                <td style={{ padding: "10px 14px" }}>
+                <td className="att-table__half" data-label={t.attendance.exitTimeLabel} style={{ padding: "10px 14px" }}>
                   <input
                     type="time"
+                    aria-label={`${t.attendance.exitTimeLabel}: ${s.name}`}
                     value={exitInputs[s.id] || ""}
                     onChange={(e) => setExitInputs({ ...exitInputs, [s.id]: e.target.value })}
                     style={{ border: `1px solid ${C.border}`, borderRadius: 7, padding: "5px 8px", fontSize: 13, color: C.text, background: C.card }}
                   />
                 </td>
                 {canGiveLeave && isToday && (
-                  <td style={{ padding: "10px 14px" }}>
+                  <td className="att-table__full" style={{ padding: "10px 14px" }}>
                     {renderLeaveCell(s)}
                   </td>
                 )}

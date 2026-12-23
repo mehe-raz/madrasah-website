@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { wasStaffSession } from "../lib/offlineSession";
 import { canAccess, canViewAuditLogs, firstAllowedPath, type Permission } from "../lib/permissions";
 import { Home } from "../pages/Home";
 import { HudSpinner } from "./HudSpinner";
@@ -27,6 +28,8 @@ export function ProtectedRoute() {
   const location = useLocation();
 
   if (loading) {
+    // A visitor sees the public page at once instead of waiting for the login check.
+    if (location.pathname === "/" && !wasStaffSession()) return <Home />;
     return (
       <div className="full-page-loader">
         <HudSpinner size={56} />

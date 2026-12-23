@@ -17,7 +17,7 @@
 // ============================================================================
 
 const express = require("express");
-const rateLimit = require("express-rate-limit");
+const { clientLimiter } = require("../lib/clientIp");
 const registryDb = require("../registryDb");
 const tenantProvision = require("../tenantProvision");
 
@@ -29,7 +29,7 @@ const router = express.Router();
 // rather than as a blanket limiter over the whole prefix. Creating a whole
 // new tenant schema per successful request is by far the most expensive
 // thing an anonymous visitor can trigger here, hence the tight cap.
-const signupLimiter = rateLimit({
+const signupLimiter = clientLimiter({
   windowMs: 60 * 60 * 1000,
   max: 5,
   standardHeaders: true,

@@ -95,6 +95,34 @@ async function listInstitutions({ status } = {}) {
   return result.rows;
 }
 
+// Finding the institution costs 2-3 database trips on EVERY request, so the answer
+// is kept for a minute. Every change made in this file empties it straight away.
+const INSTITUTION_CACHE_MS = 60 * 1000;
+const institutionCache = new Map();
+
+async function cachedInstitution(key, find) {
+  const hit = institutionCache.get(key);
+  if (hit && Date.now() - hit.at < INSTITUTION_CACHE_MS) return hit.institution;
+  const institution = await find();
+  if (institution) {
+    // Keys contain the visitor's Host header, so the size is capped.
+    if (institutionCache.size >= 500) institutionCache.clear();
+    institutionCache.set(key, { institution, at: Date.now() });
+  }
+  return institution;
+}
+
+// Runs a write, then forgets every remembered institution (also when it failed).
+function forgetsInstitutions(write) {
+  return async (...args) => {
+    try {
+      return await write(...args);
+    } finally {
+      institutionCache.clear();
+    }
+  };
+}
+
 async function getInstitutionByCode(code) {
   const result = await registryPool.query(
     "SELECT * FROM registry.institutions WHERE lower(code) = lower($1)",
@@ -817,16 +845,17 @@ module.exports = {
   assertValidCode,
   codeToSchemaName,
   listInstitutions,
+  cachedInstitution,
   getInstitutionByCode,
   getInstitutionByDomain,
   getInstitutionById,
   createInstitution,
-  deleteInstitution,
-  updateStatus,
-  updateSubscription,
-  updateCustomDomain,
+  deleteInstitution: forgetsInstitutions(deleteInstitution),
+  updateStatus: forgetsInstitutions(updateStatus),
+  updateSubscription: forgetsInstitutions(updateSubscription),
+  updateCustomDomain: forgetsInstitutions(updateCustomDomain),
   assertValidDomain,
-  updateInstitutionContact,
+  updateInstitutionContact: forgetsInstitutions(updateInstitutionContact),
   logAction,
   isAccessAllowed,
   STATUSES,
@@ -839,9 +868,9 @@ module.exports = {
   assertValidPlatformRole,
   PLATFORM_ROLES,
   listAuditLogs,
-  recordPayment,
+  recordPayment: forgetsInstitutions(recordPayment),
   listPayments,
-  runExpiryScan,
+  runExpiryScan: forgetsInstitutions(runExpiryScan),
   getPlatformSetting,
   setPlatformSetting,
   getDefaultTrialDays,

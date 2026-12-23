@@ -172,25 +172,22 @@ async function tenantResolve(req, res, next) {
 
   const code = extractTenantCode(req);
 
+  const host = (req.hostname || "").toLowerCase();
+  // Behind the Vercel site (client/vercel.json forwards /api here) the
+  // hostname above may be the site's own; Host is then this server's.
+  const direct = (req.get("host") || "").split(":")[0].toLowerCase();
+
   let institution;
   try {
-    if (code) {
-      institution = await registryDb.getInstitutionByCode(code);
-    }
-    // Falls through here for two cases: no code at all (host isn't a
-    // "label.rootDomain" subdomain — e.g. an institution's own domain like
-    // "school.theirdomain.com" or "theirdomain.com"), or a code that came
-    // back with no match (typo'd subdomain vs. a real custom domain that
-    // happens to have a dot in its first label). Either way, try the Host
-    // header as a literal custom_domain before giving up.
-    if (!institution) {
-      const host = (req.hostname || "").toLowerCase();
-      if (host) institution = await registryDb.getInstitutionByDomain(host);
-      // Behind the Vercel site (client/vercel.json forwards /api here) the
-      // hostname above may be the site's own; Host is then this server's.
-      const direct = (req.get("host") || "").split(":")[0].toLowerCase();
-      if (!institution && direct && direct !== host) institution = await registryDb.getInstitutionByDomain(direct);
-    }
+    institution = await registryDb.cachedInstitution(`${code || ""}|${host}|${direct}`, async () => {
+      // No code (host isn't a "label.rootDomain" subdomain) or a code with no
+      // match (typo'd subdomain vs. a real custom domain that happens to have
+      // a dot in its first label): try the Host as a literal custom_domain.
+      let found = code ? await registryDb.getInstitutionByCode(code) : null;
+      if (!found && host) found = await registryDb.getInstitutionByDomain(host);
+      if (!found && direct && direct !== host) found = await registryDb.getInstitutionByDomain(direct);
+      return found;
+    });
   } catch (err) {
     return next(err);
   }

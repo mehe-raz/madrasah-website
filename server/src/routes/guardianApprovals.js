@@ -13,6 +13,10 @@ function adminOnly(req, res, next) {
 
 router.use(adminOnly);
 
+function awaitsReview(link) {
+  return link.status === "pending" || (link.status === "active" && link.matchCount === 3 && !link.reviewedAt);
+}
+
 router.get("/pending", async (_req, res) => {
   const accounts = await db.all(
     `SELECT ga.id, ga.name, ga.mobile, ga.email, ga.status, ga."createdAt",
@@ -39,7 +43,22 @@ router.get("/pending", async (_req, res) => {
       ORDER BY gs."createdAt" ASC, gs."guardianId" ASC, gs."studentId" ASC`
   );
 
-  res.json({ accounts, childLinks });
+  // Links the older, looser rule opened by itself (3 of 4 matches, so possibly
+  // without the guardian's mobile) and nobody has looked at yet.
+  const unverifiedLinks = await db.all(
+    `SELECT gs."guardianId", gs."studentId", gs.status, gs."matchCount", gs."createdAt",
+            ga.name AS "guardianName", ga.mobile, ga.email,
+            s.name AS "studentName", s.roll AS "studentRoll", s.class AS "studentClass",
+            s."guardianMobile" AS "studentGuardianMobile"
+       FROM guardian_students gs
+       JOIN guardian_accounts ga ON ga.id = gs."guardianId"
+       JOIN students s ON s.id = gs."studentId"
+      WHERE gs.status = 'active' AND ga.status = 'active'
+        AND gs."matchCount" = 3 AND gs."reviewedAt" IS NULL
+      ORDER BY gs."createdAt" DESC, gs."guardianId", gs."studentId"`
+  );
+
+  res.json({ accounts, childLinks, unverifiedLinks });
 });
 
 router.post("/accounts/:id/approve", async (req, res) => {
@@ -82,7 +101,7 @@ router.post("/child-links/:guardianId/:studentId/approve", async (req, res) => {
   const guardianId = Number(req.params.guardianId);
   const studentId = Number(req.params.studentId);
   const link = await db.get(
-    `SELECT gs.status, ga.name AS "guardianName", s.name AS "studentName"
+    `SELECT gs.status, gs."matchCount", gs."reviewedAt", ga.name AS "guardianName", s.name AS "studentName"
        FROM guardian_students gs
        JOIN guardian_accounts ga ON ga.id = gs."guardianId"
        JOIN students s ON s.id = gs."studentId"
@@ -90,7 +109,7 @@ router.post("/child-links/:guardianId/:studentId/approve", async (req, res) => {
     [guardianId, studentId]
   );
   if (!link) return res.status(404).json({ error: "Child-link request not found" });
-  if (link.status !== "pending") return res.status(409).json({ error: "This request has already been reviewed" });
+  if (!awaitsReview(link)) return res.status(409).json({ error: "This request has already been reviewed" });
 
   await db.run(
     `UPDATE guardian_students
@@ -113,7 +132,7 @@ router.post("/child-links/:guardianId/:studentId/reject", async (req, res) => {
   const guardianId = Number(req.params.guardianId);
   const studentId = Number(req.params.studentId);
   const link = await db.get(
-    `SELECT gs.status, ga.name AS "guardianName", s.name AS "studentName"
+    `SELECT gs.status, gs."matchCount", gs."reviewedAt", ga.name AS "guardianName", s.name AS "studentName"
        FROM guardian_students gs
        JOIN guardian_accounts ga ON ga.id = gs."guardianId"
        JOIN students s ON s.id = gs."studentId"
@@ -121,7 +140,7 @@ router.post("/child-links/:guardianId/:studentId/reject", async (req, res) => {
     [guardianId, studentId]
   );
   if (!link) return res.status(404).json({ error: "Child-link request not found" });
-  if (link.status !== "pending") return res.status(409).json({ error: "This request has already been reviewed" });
+  if (!awaitsReview(link)) return res.status(409).json({ error: "This request has already been reviewed" });
 
   await db.run(
     `UPDATE guardian_students

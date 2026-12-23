@@ -9,7 +9,7 @@ import {
 } from "react";
 import { api } from "../lib/api";
 import { useAppSettings, useLanguage } from "./AppSettingsContext";
-import { clearOfflineSessionData } from "../lib/offlineSession";
+import { clearOfflineSessionData, wasStaffSession } from "../lib/offlineSession";
 import { activateOfflineOwner, countUnsyncedAfterFlush, removePushSubscription } from "../lib/sessionCleanup";
 import type { AuthUser } from "../types";
 
@@ -34,12 +34,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const { user: u } = await api.me();
+      // Logged in, but this device had no record of it, so nothing was loaded yet.
+      if (!wasStaffSession()) void Promise.all([refreshSettings(), refreshClassOptions(), refreshClassTree()]);
       activateOfflineOwner(`staff:${u.id}`, u.role);
       setUser(u);
     } catch {
       setUser(null);
     }
-  }, []);
+  }, [refreshSettings, refreshClassOptions, refreshClassTree]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time async auth check on mount; setLoading only runs after the promise settles, not synchronously
@@ -60,8 +62,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(async (name: string, email: string, password: string) => {
     const { user: u } = await api.register(name, email, password);
     activateOfflineOwner(`staff:${u.id}`, u.role);
+    void Promise.all([refreshSettings(), refreshClassOptions(), refreshClassTree()]);
     setUser(u);
-  }, []);
+  }, [refreshSettings, refreshClassOptions, refreshClassTree]);
 
   const logout = useCallback(async () => {
     const unsynced = await countUnsyncedAfterFlush();

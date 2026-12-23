@@ -124,10 +124,10 @@ export function Income() {
       const saved = await api.saveIncomeCategories(catEdit);
       setCategories(saved);
       setCatEdit(saved);
-      setMsg("Categories saved");
+      setMsg(t.income.categoriesSaved);
       if (!saved.includes(form.category)) setForm((f) => ({ ...f, category: saved.find((x) => x !== "Student Fee") || saved[0] }));
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Category save failed");
+      setMsg(e instanceof Error ? e.message : t.income.categorySaveFailed);
     }
   };
 
@@ -146,7 +146,7 @@ export function Income() {
   const handleAdd = async () => {
     const amount = Number(form.amount);
     if (!amount) {
-      setMsg("Amount required");
+      setMsg(t.income.amountRequired);
       return;
     }
     if (!Number.isInteger(amount)) {
@@ -185,10 +185,10 @@ export function Income() {
       });
       setForm(emptyForm);
       setTab("list");
-      setMsg("Income saved. Receipt is ready.");
+      setMsg(t.income.incomeSaved);
       load();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Income save failed");
+      setMsg(e instanceof Error ? e.message : t.income.incomeSaveFailed);
     } finally {
       setSaving(false);
     }
@@ -198,7 +198,7 @@ export function Income() {
     const amount = Number(studentForm.amount);
     const student = selectedStudent;
     if (!student || !amount) {
-      setMsg("Student and amount required");
+      setMsg(t.income.studentAmountRequired);
       return;
     }
     if (!Number.isInteger(amount)) {
@@ -237,10 +237,10 @@ export function Income() {
         status: "Completed",
         category: "Student Fee",
       });
-      setMsg("Student fee saved. Receipt is ready.");
+      setMsg(t.income.studentFeeSaved);
       load();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Student fee save failed");
+      setMsg(e instanceof Error ? e.message : t.income.studentFeeSaveFailed);
     } finally {
       setSaving(false);
     }
@@ -260,7 +260,7 @@ export function Income() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!confirm("Delete this income entry?")) return;
+    if (!confirm(t.income.deleteConfirm)) return;
     const res = await api.deleteIncome(id);
     if (res.pendingApproval) {
       alert("Delete request sent for Admin approval.");
@@ -309,14 +309,14 @@ export function Income() {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
         <h2 style={{ fontSize: 22, fontWeight: 700, color: C.text, margin: 0 }}>{t.income.title}</h2>
         <Button variant="amber" disabled={sendingReminders} onClick={handleSendDueReminders}>
-          {sendingReminders ? "পাঠানো হচ্ছে..." : "বকেয়া reminder পাঠান"}
+          {sendingReminders ? t.income.sendingReminders : t.income.sendDueReminders}
         </Button>
       </div>
-      {msg && <p style={{ color: msg.toLowerCase().includes("fail") || msg.toLowerCase().includes("invalid") ? C.rose : C.teal, fontSize: 13, marginTop: -8, marginBottom: 12 }}>{msg}</p>}
+      {msg && <p style={{ color: msg.toLowerCase().includes("fail") || msg.toLowerCase().includes("invalid") || msg.includes("ব্যর্থ") || msg.includes("আবশ্যক") ? C.rose : C.teal, fontSize: 13, marginTop: -8, marginBottom: 12 }}>{msg}</p>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12, marginBottom: 20 }}>
         <StatCard label={t.income.total} value={fmt(totalIncome)} icon="income" color={C.emerald} />
         {byCategory.filter((b) => b.total > 0).slice(0, 3).map((b) => (
-          <StatCard key={b.cat} label={b.cat} value={fmt(b.total)} icon="clipboard" color={C.teal} />
+          <StatCard key={b.cat} label={t.income.categoryNames[b.cat] || b.cat} value={fmt(b.total)} icon="clipboard" color={C.teal} />
         ))}
       </div>
 
@@ -335,7 +335,7 @@ export function Income() {
           <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
             {["All", ...categories].map((c) => (
               <button key={c} type="button" onClick={() => { setFilterCat(c); setPage(1); }} style={{ border: `1px solid ${filterCat === c ? C.teal : C.border}`, background: filterCat === c ? C.tealL : C.card, color: filterCat === c ? C.tealD : C.muted, borderRadius: 8, padding: "6px 12px", fontSize: 12, cursor: "pointer" }}>
-                {c}
+                {c === "All" ? t.common.all : t.income.categoryNames[c] || c}
               </button>
             ))}
           </div>
@@ -347,25 +347,25 @@ export function Income() {
               {entries.map((e) => (
                 <RecordCard
                   key={e.id}
-                  title={<Badge label={e.category} color={C.emerald} />}
+                  title={<Badge label={t.income.categoryNames[e.category] || e.category} color={C.emerald} />}
                   subtitle={<span style={{ fontFamily: "monospace", color: C.teal, fontWeight: 600 }}>{e.receipt}</span>}
                   headerRight={<div style={{ fontWeight: 700, color: C.emerald, fontSize: 15 }}>{fmt(e.amount)}</div>}
                   fields={[
-                    { label: "Date", value: e.date },
-                    { label: "Method", value: e.method },
-                    { label: "Note", value: e.note || "—", fullWidth: true },
+                    { label: t.common.date, value: e.date },
+                    { label: t.common.method, value: t.income.methodNames[e.method] || e.method },
+                    { label: t.common.note, value: e.note || "—", fullWidth: true },
                   ]}
                   actions={
                     <>
-                      <button type="button" onClick={() => openReceipt(e)} style={{ flex: 1, background: C.tealL, color: C.tealD, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>Receipt</button>
-                      <button type="button" onClick={() => setEditRow({ ...e })} style={{ flex: 1, background: C.amberL, color: C.amberD, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>Edit</button>
-                      <button type="button" onClick={() => handleDelete(e.id)} style={{ flex: 1, background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>Delete</button>
+                      <button type="button" onClick={() => openReceipt(e)} style={{ flex: 1, background: C.tealL, color: C.tealD, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>{t.common.receipt}</button>
+                      <button type="button" onClick={() => setEditRow({ ...e })} style={{ flex: 1, background: C.amberL, color: C.amberD, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>{t.common.edit}</button>
+                      <button type="button" onClick={() => handleDelete(e.id)} style={{ flex: 1, background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "8px 8px", fontSize: 12, cursor: "pointer" }}>{t.common.delete}</button>
                     </>
                   }
                 />
               ))}
               {!entries.length && (
-                <div style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 20, textAlign: "center", color: C.muted, fontSize: 13 }}>No entries found.</div>
+                <div style={{ background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 20, textAlign: "center", color: C.muted, fontSize: 13 }}>{t.common.noEntries}</div>
               )}
             </RecordCardList>
             )
@@ -374,7 +374,7 @@ export function Income() {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 640 }}>
               <thead>
                 <tr style={{ background: C.slateL }}>
-                  {["Receipt", "Category", "Amount", "Date", "Method", "Note", ""].map((h) => (
+                  {[t.common.receipt, t.common.category, t.common.amount, t.common.date, t.common.method, t.common.note, ""].map((h) => (
                     <th key={h} style={{ padding: "10px 14px", textAlign: "left", color: C.muted, fontWeight: 600, fontSize: 12, borderBottom: `1px solid ${C.border}` }}>{h}</th>
                   ))}
                 </tr>
@@ -384,15 +384,15 @@ export function Income() {
                 {entries.map((e, i) => (
                   <tr key={e.id} style={{ borderBottom: `1px solid ${C.border}`, background: i % 2 === 0 ? C.card : "var(--row-alt)" }}>
                     <td style={{ padding: "10px 14px", fontFamily: "monospace", color: C.teal, fontWeight: 600 }}>{e.receipt}</td>
-                    <td style={{ padding: "10px 14px" }}><Badge label={e.category} color={C.emerald} /></td>
+                    <td style={{ padding: "10px 14px" }}><Badge label={t.income.categoryNames[e.category] || e.category} color={C.emerald} /></td>
                     <td style={{ padding: "10px 14px", fontWeight: 700, color: C.emerald }}>{fmt(e.amount)}</td>
                     <td style={{ padding: "10px 14px", color: C.muted }}>{e.date}</td>
-                    <td style={{ padding: "10px 14px" }}>{e.method}</td>
+                    <td style={{ padding: "10px 14px" }}>{t.income.methodNames[e.method] || e.method}</td>
                     <td style={{ padding: "10px 14px", color: C.muted }}>{e.note || "—"}</td>
                     <td style={{ padding: "10px 14px", whiteSpace: "nowrap" }}>
-                      <button type="button" onClick={() => openReceipt(e)} style={{ background: C.tealL, color: C.tealD, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer", marginRight: 4 }}>Receipt</button>
-                      <button type="button" onClick={() => setEditRow({ ...e })} style={{ background: C.amberL, color: C.amberD, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer", marginRight: 4 }}>Edit</button>
-                      <button type="button" onClick={() => handleDelete(e.id)} style={{ background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" }}>Delete</button>
+                      <button type="button" onClick={() => openReceipt(e)} style={{ background: C.tealL, color: C.tealD, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer", marginRight: 4 }}>{t.common.receipt}</button>
+                      <button type="button" onClick={() => setEditRow({ ...e })} style={{ background: C.amberL, color: C.amberD, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer", marginRight: 4 }}>{t.common.edit}</button>
+                      <button type="button" onClick={() => handleDelete(e.id)} style={{ background: C.roseL, color: C.rose, border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" }}>{t.common.delete}</button>
                     </td>
                   </tr>
                 ))}
@@ -401,11 +401,11 @@ export function Income() {
           </div>
           )}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 12, flexWrap: "wrap" }}>
-            <div style={{ color: C.muted, fontSize: 12 }}>Showing {entries.length} of {totalEntries}</div>
+            <div style={{ color: C.muted, fontSize: 12 }}>{tr("common.showingOf", { shown: entries.length, total: totalEntries })}</div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1} style={{ border: `1px solid ${C.border}`, background: C.card, color: page <= 1 ? C.muted : C.text, borderRadius: 6, padding: "6px 10px", cursor: page <= 1 ? "not-allowed" : "pointer", fontSize: 12 }}>Prev</button>
+              <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1} style={{ border: `1px solid ${C.border}`, background: C.card, color: page <= 1 ? C.muted : C.text, borderRadius: 6, padding: "6px 10px", cursor: page <= 1 ? "not-allowed" : "pointer", fontSize: 12 }}>{t.common.prev}</button>
               <span style={{ color: C.muted, fontSize: 12 }}>{page} / {Math.max(1, Math.ceil(totalEntries / pageSize))}</span>
-              <button type="button" onClick={() => setPage((p) => p + 1)} disabled={page >= Math.max(1, Math.ceil(totalEntries / pageSize))} style={{ border: `1px solid ${C.border}`, background: C.card, color: page >= Math.max(1, Math.ceil(totalEntries / pageSize)) ? C.muted : C.text, borderRadius: 6, padding: "6px 10px", cursor: page >= Math.max(1, Math.ceil(totalEntries / pageSize)) ? "not-allowed" : "pointer", fontSize: 12 }}>Next</button>
+              <button type="button" onClick={() => setPage((p) => p + 1)} disabled={page >= Math.max(1, Math.ceil(totalEntries / pageSize))} style={{ border: `1px solid ${C.border}`, background: C.card, color: page >= Math.max(1, Math.ceil(totalEntries / pageSize)) ? C.muted : C.text, borderRadius: 6, padding: "6px 10px", cursor: page >= Math.max(1, Math.ceil(totalEntries / pageSize)) ? "not-allowed" : "pointer", fontSize: 12 }}>{t.common.next}</button>
             </div>
           </div>
         </>
@@ -415,38 +415,38 @@ export function Income() {
         <div style={{ maxWidth: 520, background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 24 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 16 }}>
             <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>{t.income.addByCategory}</h3>
-            <button type="button" onClick={() => setShowCategoryEditor((v) => !v)} title="Edit categories" style={{ width: 34, height: 34, border: `1px solid ${C.border}`, borderRadius: 8, background: C.card, color: C.text, cursor: "pointer", fontSize: 18, lineHeight: 1 }}>...</button>
+            <button type="button" onClick={() => setShowCategoryEditor((v) => !v)} title={t.income.editCategories} aria-label={t.income.editCategories} style={{ width: 34, height: 34, border: `1px solid ${C.border}`, borderRadius: 8, background: C.card, color: C.text, cursor: "pointer", fontSize: 18, lineHeight: 1 }}>...</button>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8, marginBottom: 16 }}>
             {categories.filter((c) => c !== "Student Fee").map((cat) => (
               <button key={cat} type="button" onClick={() => setForm({ ...form, category: cat })} style={{ border: `2px solid ${form.category === cat ? C.teal : C.border}`, background: form.category === cat ? C.tealL : C.card, color: form.category === cat ? C.tealD : C.text, borderRadius: 8, padding: "10px", cursor: "pointer", fontSize: 12, fontWeight: form.category === cat ? 700 : 400 }}>
-                {cat}
+                {t.income.categoryNames[cat] || cat}
               </button>
             ))}
           </div>
           {showCategoryEditor && (
           <div style={{ marginBottom: 16, padding: 12, background: C.slateL, borderRadius: 8 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Edit categories / ক্যাটাগরি সম্পাদনা</div>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>{t.income.editCategories}</div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
               {catEdit.map((cat, i) => (
                 <input key={i} value={cat} onChange={(e) => setCatEdit(catEdit.map((c, j) => (j === i ? e.target.value : c)))} style={{ border: `1px solid ${C.border}`, borderRadius: 6, padding: "4px 8px", fontSize: 12, minWidth: 100 }} />
               ))}
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <input value={catDraft} onChange={(e) => setCatDraft(e.target.value)} placeholder="New category" style={{ flex: 1, minWidth: 120, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 8px", fontSize: 12 }} />
-              <button type="button" onClick={() => { if (catDraft.trim()) { setCatEdit([...catEdit, catDraft.trim()]); setCatDraft(""); } }} style={{ background: C.teal, color: "#fff", border: "none", borderRadius: 6, padding: "6px 12px", fontSize: 12, cursor: "pointer" }}>+ Add</button>
-              <button type="button" onClick={saveCategories} style={{ background: C.emerald, color: "#fff", border: "none", borderRadius: 6, padding: "6px 12px", fontSize: 12, cursor: "pointer" }}>Save categories</button>
+              <input value={catDraft} onChange={(e) => setCatDraft(e.target.value)} placeholder={t.income.newCategory} style={{ flex: 1, minWidth: 120, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 8px", fontSize: 12 }} />
+              <button type="button" onClick={() => { if (catDraft.trim()) { setCatEdit([...catEdit, catDraft.trim()]); setCatDraft(""); } }} style={{ background: C.teal, color: "#fff", border: "none", borderRadius: 6, padding: "6px 12px", fontSize: 12, cursor: "pointer" }}>+ {t.common.add}</button>
+              <button type="button" onClick={saveCategories} style={{ background: C.emerald, color: "#fff", border: "none", borderRadius: 6, padding: "6px 12px", fontSize: 12, cursor: "pointer" }}>{t.income.saveCategories}</button>
             </div>
           </div>
           )}
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <input type="number" step="1" min="1" placeholder="Amount (BDT)" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} style={fieldStyle} />
+            <input type="number" step="1" min="1" placeholder={t.income.amountBdt} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} style={fieldStyle} />
             <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} style={fieldStyle} />
-            <input placeholder="Note" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} style={fieldStyle} />
+            <input placeholder={t.common.note} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} style={fieldStyle} />
             <select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })} style={fieldStyle}>
-              {METHODS.map((m) => <option key={m}>{m}</option>)}
+              {METHODS.map((m) => <option key={m} value={m}>{t.income.methodNames[m] || m}</option>)}
             </select>
-            <button type="button" disabled={saving} onClick={handleAdd} style={{ background: C.emerald, color: "#fff", border: "none", borderRadius: 8, padding: "11px", fontWeight: 700, cursor: saving ? "wait" : "pointer", opacity: saving ? 0.75 : 1 }}>{saving ? "Saving..." : t.common.save}</button>
+            <button type="button" disabled={saving} onClick={handleAdd} style={{ background: C.emerald, color: "#fff", border: "none", borderRadius: 8, padding: "11px", fontWeight: 700, cursor: saving ? "wait" : "pointer", opacity: saving ? 0.75 : 1 }}>{saving ? t.common.saving : t.common.save}</button>
           </div>
         </div>
       )}
@@ -454,7 +454,7 @@ export function Income() {
       {tab === "student" && (
         <div style={{ maxWidth: 480, background: C.card, borderRadius: 12, border: `1px solid ${C.border}`, padding: 24 }}>
           <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 16 }}>{t.income.collectStudentFee}</h3>
-          <label style={{ fontSize: 12, color: C.muted }}>Class / ক্লাস</label>
+          <label style={{ fontSize: 12, color: C.muted }}>{t.income.class}</label>
           <select
             value={studentForm.className}
             onChange={(e) => {
@@ -468,7 +468,7 @@ export function Income() {
               <option key={c} value={c}>{classTreeLeafLabel(classTree, c)}</option>
             ))}
           </select>
-          <label style={{ fontSize: 12, color: C.muted }}>Student / শিক্ষার্থী</label>
+          <label style={{ fontSize: 12, color: C.muted }}>{t.income.student}</label>
           <div style={{ marginBottom: 12 }}>
             <StudentPicker
               value={selectedStudent}
@@ -482,17 +482,17 @@ export function Income() {
               {waitingFee > 0 && <div>{tr("income.feeWaiting", { amount: fmt(waitingFee) })}</div>}
             </div>
           )}
-          <label style={{ fontSize: 12, color: C.muted }}>Amount / পরিমাণ</label>
-          <input type="number" step="1" min="1" placeholder="Amount" value={studentForm.amount} onChange={(e) => setStudentForm({ ...studentForm, amount: e.target.value })} style={{ ...fieldStyle, marginBottom: 12 }} />
+          <label style={{ fontSize: 12, color: C.muted }}>{t.common.amount}</label>
+          <input type="number" step="1" min="1" placeholder={t.common.amount} value={studentForm.amount} onChange={(e) => setStudentForm({ ...studentForm, amount: e.target.value })} style={{ ...fieldStyle, marginBottom: 12 }} />
           <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
             {METHODS.map((m) => (
               <button key={m} type="button" onClick={() => setStudentForm({ ...studentForm, method: m })} style={{ flex: 1, minWidth: 70, border: `1px solid ${studentForm.method === m ? C.teal : C.border}`, borderRadius: 8, padding: 8, background: studentForm.method === m ? C.tealL : C.card, color: studentForm.method === m ? C.tealD : C.text, cursor: "pointer", fontSize: 12 }}>
-                {m}
+                {t.income.methodNames[m] || m}
               </button>
             ))}
           </div>
           <button type="button" disabled={saving} onClick={handleStudentFee} style={{ width: "100%", background: C.teal, color: "#fff", border: "none", borderRadius: 8, padding: "11px", fontWeight: 700, cursor: saving ? "wait" : "pointer", opacity: saving ? 0.75 : 1 }}>
-            {saving ? "Saving..." : "Collect & Create Receipt"}
+            {saving ? t.common.saving : t.income.collectCreateReceipt}
           </button>
         </div>
       )}
@@ -500,16 +500,16 @@ export function Income() {
       {editRow && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={() => setEditRow(null)}>
           <div style={{ background: C.card, borderRadius: 12, padding: 24, width: 400, maxWidth: "100%" }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginBottom: 12 }}>Edit Income</h3>
+            <h3 style={{ marginBottom: 12 }}>{t.income.editIncome}</h3>
             <select value={editRow.category} onChange={(e) => setEditRow({ ...editRow, category: e.target.value })} style={{ ...fieldStyle, marginBottom: 8 }}>
-              {categories.map((c) => <option key={c}>{c}</option>)}
+              {categories.map((c) => <option key={c} value={c}>{t.income.categoryNames[c] || c}</option>)}
             </select>
             <input type="number" value={editRow.amount} onChange={(e) => setEditRow({ ...editRow, amount: +e.target.value })} style={{ ...fieldStyle, marginBottom: 8 }} />
             <input value={editRow.note} onChange={(e) => setEditRow({ ...editRow, note: e.target.value })} style={{ ...fieldStyle, marginBottom: 8 }} />
             <input type="date" value={editRow.date} onChange={(e) => setEditRow({ ...editRow, date: e.target.value })} style={{ ...fieldStyle, marginBottom: 12 }} />
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" onClick={handleUpdate} style={{ flex: 1, background: C.emerald, color: "#fff", border: "none", borderRadius: 8, padding: 10, cursor: "pointer" }}>Save</button>
-              <button type="button" onClick={() => setEditRow(null)} style={{ flex: 1, background: C.slateL, border: "none", borderRadius: 8, padding: 10, cursor: "pointer" }}>Cancel</button>
+              <button type="button" onClick={handleUpdate} style={{ flex: 1, background: C.emerald, color: "#fff", border: "none", borderRadius: 8, padding: 10, cursor: "pointer" }}>{t.common.save}</button>
+              <button type="button" onClick={() => setEditRow(null)} style={{ flex: 1, background: C.slateL, border: "none", borderRadius: 8, padding: 10, cursor: "pointer" }}>{t.common.cancel}</button>
             </div>
           </div>
         </div>

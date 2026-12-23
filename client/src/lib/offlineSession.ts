@@ -19,6 +19,16 @@ const OWNER_MARKER_KEY = "madrasah-offline-owner";
 
 let currentOwner: string | null = null;
 
+/** Whether this device was last used by a logged-in staff member. Only a hint for
+ *  what to load first (the cookie can't be read here), never a permission check. */
+export function wasStaffSession(): boolean {
+  try {
+    return localStorage.getItem(OWNER_MARKER_KEY)?.startsWith("staff:") ?? false;
+  } catch {
+    return true;
+  }
+}
+
 export function getOfflineOwner(): string | null {
   return currentOwner;
 }

@@ -43,7 +43,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const compression = require("compression");
 const cookieParser = require("cookie-parser");
-const rateLimit = require("express-rate-limit");
+const { clientLimiter, edgeLimiter } = require("./lib/clientIp");
 const path = require("path");
 
 const app = express();
@@ -139,20 +139,22 @@ app.use(express.json({ limit: "6mb" }));
 // see middleware/tenantResolve.js.
 app.use(tenantResolve);
 
-const authLimiter = rateLimit({
+const authLimiter = clientLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  // Mobile networks put many phones behind one address, and every opening
+  // calls /auth/me; password guessing is limited separately in routes/auth.js.
+  max: 300,
   message: { error: "Too many attempts" },
 });
 
-const apiLimiter = rateLimit({
+const apiLimiter = clientLimiter({
   windowMs: 1 * 60 * 1000,
   max: 200,
 });
 
 // Tighter than apiLimiter: this endpoint is public and unauthenticated, so
 // it's the one most exposed to spam/abuse from the open internet.
-const admissionLimiter = rateLimit({
+const admissionLimiter = clientLimiter({
   windowMs: 15 * 60 * 1000,
   max: 8,
   message: { error: "একটু পরে আবার চেষ্টা করুন" },
@@ -429,7 +431,7 @@ app.get("/sitemap.xml", (req, res) => {
 // site submits here directly — no login exists yet at that point in the
 // visitor's journey. Rate-limited harder than the general API since it's
 // a write endpoint reachable by anyone.
-app.post("/api/public/admissions", admissionLimiter, async (req, res) => {
+app.post("/api/public/admissions", edgeLimiter({ windowMs: 15 * 60 * 1000, max: 80, message: { error: "একটু পরে আবার চেষ্টা করুন" } }), admissionLimiter, async (req, res) => {
   const { createAdmission } = require("./lib/admissions");
   try {
     const row = await createAdmission(req.body);
@@ -443,13 +445,13 @@ app.post("/api/public/admissions", admissionLimiter, async (req, res) => {
 // Read-only and scoped tightly in lib/results.js (exact class+roll match,
 // published rows only, no personal data beyond name/roll/class/marks) — but
 // still rate-limited like admissions since it's open to the internet.
-const resultLookupLimiter = rateLimit({
+const resultLookupLimiter = clientLimiter({
   windowMs: 15 * 60 * 1000,
   max: 20,
   message: { error: "একটু পরে আবার চেষ্টা করুন" },
 });
 
-app.get("/api/public/results", resultLookupLimiter, async (req, res) => {
+app.get("/api/public/results", edgeLimiter({ windowMs: 15 * 60 * 1000, max: 600, message: { error: "একটু পরে আবার চেষ্টা করুন" } }), resultLookupLimiter, async (req, res) => {
   const { searchPublicResult } = require("./lib/results");
   try {
     res.json(await searchPublicResult(req.query));

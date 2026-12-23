@@ -6,7 +6,7 @@ import { useAppSettings } from "../context/AppSettingsContext";
 
 export function useMadrasaBranding() {
   const { settings } = useAppSettings();
-  const name = settings.name || "Madrasah ERP";
+  const name = settings.name || "মাদ্রাসা";
 
   useEffect(() => {
     document.title = `${name} — ERP`;

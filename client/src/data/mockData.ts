@@ -32,10 +32,10 @@ export const EXPENSES: Expense[] = [
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
-  name: "মাদ্রাসাতুল হেকমা",
-  address: "মিরপুর-১, ঢাকা",
-  phone: "01700-000000",
-  email: "info@madrasah.edu.bd",
+  name: "",
+  address: "",
+  phone: "",
+  email: "",
   footer: "আল্লাহর সন্তুষ্টির জন্য শিক্ষা গ্রহণ করুন",
   currency: "BDT",
   lang: "bn",

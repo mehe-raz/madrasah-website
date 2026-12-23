@@ -22,7 +22,7 @@
 // ============================================================================
 
 const express = require("express");
-const rateLimit = require("express-rate-limit");
+const { clientLimiter } = require("../lib/clientIp");
 const db = require("../db");
 const { validate } = require("../middleware/validate");
 const { devicePunchSchema } = require("../lib/opsSchemas");
@@ -43,7 +43,7 @@ const router = express.Router();
 // Open to the internet like /api/public/* — tighter than apiLimiter
 // (200/min, staff-only) but loose enough for a busy gate with many
 // students punching within the same minute.
-const devicePunchLimiter = rateLimit({
+const devicePunchLimiter = clientLimiter({
   windowMs: 1 * 60 * 1000,
   max: 60,
   message: { error: "একটু পরে আবার চেষ্টা করুন" },
@@ -52,7 +52,7 @@ const devicePunchLimiter = rateLimit({
 // Separate, slightly looser limiter for the read-only polling endpoint —
 // a single kiosk polling every ~2s is ~30 requests/minute on its own, so
 // devicePunchLimiter's 60/min would leave very little headroom.
-const deviceLatestLimiter = rateLimit({
+const deviceLatestLimiter = clientLimiter({
   windowMs: 1 * 60 * 1000,
   max: 60,
   message: { error: "একটু পরে আবার চেষ্টা করুন" },

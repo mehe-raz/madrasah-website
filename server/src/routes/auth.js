@@ -1,7 +1,7 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
-const rateLimit = require("express-rate-limit");
+const { clientLimiter, edgeLimiter } = require("../lib/clientIp");
 const db = require("../db");
 const { signToken } = require("../middleware/auth");
 const registryDb = require("../registryDb");
@@ -32,7 +32,7 @@ const cookieOptions = {
 // limit (skipSuccessfulRequests), so a shared office/school IP with several
 // staff logging in normally is never penalized — only sustained failures
 // from one IP trip it.
-const loginLimiter = rateLimit({
+const loginLimiter = clientLimiter({
   windowMs: 15 * 60 * 1000,
   max: 50,
   standardHeaders: true,
@@ -49,12 +49,26 @@ const loginLimiter = rateLimit({
 // brute-forcing /reset-password isn't practical. Failed attempts only
 // (skipSuccessfulRequests) so a real user re-entering a mistyped digit or
 // two isn't punished.
-const otpLimiter = rateLimit({
+const otpLimiter = clientLimiter({
   windowMs: 15 * 60 * 1000,
   max: 12,
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
+  message: { error: "Too many attempts. Please try again later." },
+});
+
+// Second ceiling per connecting server (see lib/clientIp.js), for callers that fake
+// their address. High enough that normal visitors sharing Vercel never reach it.
+const loginEdgeLimiter = edgeLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  skipSuccessfulRequests: true,
+  message: { error: "Too many failed login attempts from this network. Please try again later." },
+});
+const otpEdgeLimiter = edgeLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
   message: { error: "Too many attempts. Please try again later." },
 });
 
@@ -92,7 +106,7 @@ router.post("/register", validate(registerSchema), async (req, res) => {
     // middleware, Part 3). Passing it here bakes institutionCode into the
     // token so it can't be replayed against a different institution's
     // subdomain — see verifyRequestToken in middleware/auth.js (Part 4).
-    const token = signToken(user, req.tenant);
+    const token = signToken({ ...user, passwordHash: hash }, req.tenant);
     res.cookie("token", token, cookieOptions);
     await recordAudit({
       action: "auth.register",
@@ -108,7 +122,7 @@ router.post("/register", validate(registerSchema), async (req, res) => {
   }
 });
 
-router.post("/login", loginLimiter, validate(loginSchema), async (req, res) => {
+router.post("/login", loginEdgeLimiter, loginLimiter, validate(loginSchema), async (req, res) => {
   const { email, password } = req.body;
   const row = await db.get('SELECT * FROM users WHERE email = $1', [email.trim().toLowerCase()]);
   if (!row?.passwordHash) return res.status(401).json({ error: "Invalid email or password" });
@@ -170,7 +184,7 @@ router.post("/login", loginLimiter, validate(loginSchema), async (req, res) => {
   }
 
   const user = publicUser(row);
-  const token = signToken(user, req.tenant);
+  const token = signToken({ ...user, passwordHash: row.passwordHash }, req.tenant);
   res.cookie("token", token, cookieOptions);
   await recordAudit({
     action: "auth.login",
@@ -212,11 +226,12 @@ router.get("/me", async (req, res) => {
     // doesn't go through the requireAuth chain (it's called before the app
     // knows if the user is logged in at all), so it must apply this itself
     // rather than trusting jwt.verify() alone.
-    const { verifyRequestToken } = require("../middleware/auth");
+    const { verifyRequestToken, isPasswordCurrent } = require("../middleware/auth");
     const payload = verifyRequestToken(req);
-    const user = await db.get("SELECT id, name, email, role FROM users WHERE id = $1", [payload.id]);
-    if (!user) return res.status(401).json({ error: "User not found" });
-    res.json({ user });
+    const row = await db.get('SELECT id, name, email, role, "passwordHash" FROM users WHERE id = $1', [payload.id]);
+    if (!row) return res.status(401).json({ error: "User not found" });
+    if (!isPasswordCurrent(payload, row)) return res.status(401).json({ error: "Session expired" });
+    res.json({ user: publicUser(row) });
   } catch (err) {
     res.status(err.status || 401).json({ error: err.status ? err.message : "Session expired" });
   }
@@ -229,7 +244,7 @@ function generateOtpCode() {
   return String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
 }
 
-router.post("/forgot-password", otpLimiter, validate(forgotPasswordSchema), async (req, res) => {
+router.post("/forgot-password", otpEdgeLimiter, otpLimiter, validate(forgotPasswordSchema), async (req, res) => {
   const { email } = req.body;
   const row = await db.get("SELECT id, name FROM users WHERE email = $1", [email.trim().toLowerCase()]);
   if (!row) {
@@ -296,7 +311,7 @@ router.post("/forgot-password", otpLimiter, validate(forgotPasswordSchema), asyn
     .catch((emailError) => console.error("Email sending failed:", emailError));
 });
 
-router.post("/reset-password", otpLimiter, validate(resetPasswordSchema), async (req, res) => {
+router.post("/reset-password", otpEdgeLimiter, otpLimiter, validate(resetPasswordSchema), async (req, res) => {
   const { token, password } = req.body;
   const pwError = passwordPolicyError(password);
   if (pwError) return res.status(400).json({ error: pwError });

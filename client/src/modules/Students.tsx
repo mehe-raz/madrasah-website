@@ -690,7 +690,7 @@ export function Students() {
         <Select className="filter-bar__select" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
           {(["All", t.students.active, t.students.inactive] as string[]).map((option) => (
             <option key={option} value={option === t.students.active ? "Active" : option === t.students.inactive ? "Inactive" : option}>
-              {option}
+              {option === "All" ? t.common.all : option}
             </option>
           ))}
         </Select>
@@ -902,9 +902,9 @@ export function Students() {
           <div className="table-pagination table-pagination--card">
             <div className="table-pagination__info">{tr("students.totalStudentsLine", { count: total })}</div>
             <div className="table-pagination__controls">
-              <Button variant="outline" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>Prev</Button>
+              <Button variant="outline" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>{t.common.prev}</Button>
               <span className="table-pagination__info">{page} / {totalPages}</span>
-              <Button variant="outline" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>Next</Button>
+              <Button variant="outline" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>{t.common.next}</Button>
             </div>
           </div>
         </Card>
@@ -938,9 +938,9 @@ export function Students() {
         <div className="table-pagination">
           <div className="table-pagination__info">{tr("students.totalStudentsLine", { count: total })}</div>
           <div className="table-pagination__controls">
-            <Button variant="outline" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>Prev</Button>
+            <Button variant="outline" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>{t.common.prev}</Button>
             <span className="table-pagination__info">{page} / {totalPages}</span>
-            <Button variant="outline" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>Next</Button>
+            <Button variant="outline" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>{t.common.next}</Button>
           </div>
         </div>
       </div>

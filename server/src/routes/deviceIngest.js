@@ -44,7 +44,7 @@
 // ============================================================================
 
 const express = require("express");
-const rateLimit = require("express-rate-limit");
+const { clientLimiter } = require("../lib/clientIp");
 const pg = require("../pg");
 const db = require("../db");
 const tenantContext = require("../tenantContext");
@@ -66,7 +66,7 @@ router.use(express.text({ type: "*/*", limit: "2mb" }));
 // same "never break the device's expectation of an ack" reasoning as the
 // rest of this file, via a custom handler instead of express-rate-limit's
 // default JSON message.
-const deviceIngestLimiter = rateLimit({
+const deviceIngestLimiter = clientLimiter({
   windowMs: 1 * 60 * 1000,
   max: 120,
   // Not "OK": the device would then treat unsaved punches as delivered.

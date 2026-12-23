@@ -12,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/noto-sans-bengali": "^5.3.1",
     "hls.js": "^1.6.19",
     "idb": "^8.0.3",
     "lucide-react": "^0.469.0",

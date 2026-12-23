@@ -1,3 +1,4 @@
+import { escapeHtml } from "./escapeHtml";
 import type { Student } from "../types";
 
 /**
@@ -11,15 +12,6 @@ import type { Student } from "../types";
  * print-ready HTML document and let the browser's native print/print-to-PDF
  * handle the Bengali text. This matches how ReceiptModal already worked.
  */
-
-function escapeHtml(value: string | number | null | undefined): string {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 function madrasaSettings(): { name: string; logo?: string; address?: string; phone?: string; brandColor?: string } {
   try {

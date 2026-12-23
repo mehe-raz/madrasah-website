@@ -41,7 +41,8 @@ function buildPool(rawUrl, label) {
   const needsSsl = process.env.DATABASE_SSL === "true" || url.includes("sslmode=require");
   const pool = new Pool({
     connectionString: url,
-    ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    // Neon has a publicly trusted certificate, so it is checked; other hosts may not.
+    ssl: needsSsl ? { rejectUnauthorized: /\.neon\.tech(:|\/|$)/.test(url) } : undefined,
   });
   pool.on("error", (err) => {
     console.error(`Unexpected PostgreSQL pool error (${label}):`, err.message);

@@ -1,6 +1,7 @@
 /**
  * Date / month filter for reports | রিপোর্ট তারিখ বা মাস ফিল্টার
  */
+import { useLanguage } from "../context/AppSettingsContext";
 import { C } from "../theme/colors";
 import { currentMonth, monthRange, type ReportRange } from "../lib/reportRange";
 import { Icons } from "../lib/icons";
@@ -11,14 +12,15 @@ interface ReportDateFilterProps {
 }
 
 export function ReportDateFilter({ value, onChange }: ReportDateFilterProps) {
+  const { t } = useLanguage();
   const monthInput = value.from.slice(0, 7);
 
   return (
     <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, padding: 16, marginBottom: 20 }}>
-      <h3 style={{ fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 12 }}><Icons.attendance size={14} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />Report period / রিপোর্ট সময়কাল</h3>
+      <h3 style={{ fontSize: 14, fontWeight: 600, color: C.text, marginBottom: 12 }}><Icons.attendance size={14} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 4 }} />{t.reports.period}</h3>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
         <div>
-          <label style={{ fontSize: 12, color: C.muted, display: "block", marginBottom: 4 }}>Month / মাস</label>
+          <label style={{ fontSize: 12, color: C.muted, display: "block", marginBottom: 4 }}>{t.common.month}</label>
           <input
             type="month"
             value={monthInput}
@@ -27,7 +29,7 @@ export function ReportDateFilter({ value, onChange }: ReportDateFilterProps) {
           />
         </div>
         <div>
-          <label style={{ fontSize: 12, color: C.muted, display: "block", marginBottom: 4 }}>From / থেকে</label>
+          <label style={{ fontSize: 12, color: C.muted, display: "block", marginBottom: 4 }}>{t.common.from}</label>
           <input
             type="date"
             value={value.from}
@@ -36,7 +38,7 @@ export function ReportDateFilter({ value, onChange }: ReportDateFilterProps) {
           />
         </div>
         <div>
-          <label style={{ fontSize: 12, color: C.muted, display: "block", marginBottom: 4 }}>To / পর্যন্ত</label>
+          <label style={{ fontSize: 12, color: C.muted, display: "block", marginBottom: 4 }}>{t.common.to}</label>
           <input
             type="date"
             value={value.to}
@@ -49,11 +51,11 @@ export function ReportDateFilter({ value, onChange }: ReportDateFilterProps) {
           onClick={() => onChange(currentMonth())}
           style={{ border: `1px solid ${C.teal}`, background: C.tealL, color: C.tealD, borderRadius: 8, padding: "8px 14px", fontSize: 12, cursor: "pointer", fontWeight: 600 }}
         >
-          Current month
+          {t.common.currentMonth}
         </button>
       </div>
       <p style={{ fontSize: 12, color: C.muted, marginTop: 10, marginBottom: 0 }}>
-        Selected: <strong>{value.from}</strong> to <strong>{value.to}</strong>
+        {t.common.selected}: <strong>{value.from}</strong> — <strong>{value.to}</strong>
       </p>
     </div>
   );

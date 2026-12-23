@@ -16,7 +16,8 @@
 
 const express = require("express");
 const bcrypt = require("bcryptjs");
-const rateLimit = require("express-rate-limit");
+const { matchGuardian } = require("../lib/guardianMatch");
+const { clientLimiter, edgeLimiter } = require("../lib/clientIp");
 const db = require("../db");
 const { signToken } = require("../middleware/auth");
 const { isUniqueViolation } = require("../pg");
@@ -65,7 +66,7 @@ const cookieOptions = {
 // season) never counts against, or gets throttled by, staff login limits —
 // and vice versa: someone hammering /guardian-auth/signup can't lock staff
 // out of /auth/login.
-const signupLimiter = rateLimit({
+const signupLimiter = clientLimiter({
   windowMs: 60 * 60 * 1000,
   max: 20,
   standardHeaders: true,
@@ -73,7 +74,7 @@ const signupLimiter = rateLimit({
   message: { error: "একটু পরে আবার চেষ্টা করুন" },
 });
 
-const loginLimiter = rateLimit({
+const loginLimiter = clientLimiter({
   windowMs: 15 * 60 * 1000,
   // Audit fix (2026-08-19): guardians typically use short 4-8 digit
   // passwords, so a limit as generous as staff's (max: 50) gave more room
@@ -89,21 +90,33 @@ function publicGuardian(row) {
   return { id: row.id, name: row.name, mobile: row.mobile, email: row.email, role: "Guardian" };
 }
 
-// Loose match for Bangladeshi mobile numbers typed with/without country
-// code, spaces, or dashes (e.g. "+880 1712-345678" vs "01712345678") —
-// compares only the digits, and only the last 10 (the actual subscriber
-// number), so formatting differences never cause a false "no match" during
-// the 4-field check below.
-function normalizeMobile(v) {
-  const digits = String(v || "").replace(/\D/g, "");
-  return digits.slice(-10);
+const signupEdgeLimiter = edgeLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 200,
+  message: { error: "একটু পরে আবার চেষ্টা করুন" },
+});
+
+const loginEdgeLimiter = edgeLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  skipSuccessfulRequests: true,
+  message: { error: "Too many failed login attempts from this network. Please try again later." },
+});
+
+// Tells admins there is a request waiting in Settings.
+function notifyPending(body, entityId) {
+  return createNotification({
+    type: "guardian-pending",
+    title: "অভিভাবকের অনুমোদন দরকার",
+    body,
+    entityType: "guardian_account",
+    entityId,
+    link: "/settings",
+    targetRoles: ["Super Admin", "Admin"],
+  });
 }
 
-function normalizeName(v) {
-  return String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-router.post("/signup", signupLimiter, validate(signupSchema), async (req, res) => {
+router.post("/signup", signupEdgeLimiter, signupLimiter, validate(signupSchema), async (req, res) => {
   const { guardianName, contactMobile, contactEmail, password, studentName, studentRoll, studentClass, guardianMobile } = req.body;
 
   const pwError = passwordPolicyError(password);
@@ -125,18 +138,7 @@ router.post("/signup", signupLimiter, validate(signupSchema), async (req, res) =
     return res.status(400).json({ error: "তথ্য যাচাই করা যায়নি। রোল নাম্বার ও ক্লাস আবার যাচাই করুন।" });
   }
 
-  let matchCount = 2; // roll + class already matched by the query above
-  if (normalizeName(student.name) === normalizeName(studentName)) matchCount += 1;
-  if (student.guardianMobile && normalizeMobile(student.guardianMobile) === normalizeMobile(guardianMobile)) matchCount += 1;
-
-  // matchCount is always >= 2 here (see above), so this branch only exists
-  // to keep the 0-1/2/3-4 table in the plan literally intact and to fail
-  // closed if that invariant is ever changed later.
-  if (matchCount <= 1) {
-    return res.status(400).json({ error: "তথ্য যাচাই করা যায়নি। দেওয়া তথ্যগুলো আবার যাচাই করুন।" });
-  }
-
-  const status = matchCount >= 3 ? "active" : "pending";
+  const { matchCount, status } = matchGuardian(student, { studentName, guardianMobile });
   const hash = await bcrypt.hash(password, SALT_ROUNDS);
   const createdAt = new Date().toISOString();
   const mobile = contactMobile ? contactMobile.trim() : null;
@@ -171,6 +173,7 @@ router.post("/signup", signupLimiter, validate(signupSchema), async (req, res) =
   });
 
   if (status === "pending") {
+    await notifyPending(`${guardian.name} → ${student.name}`, guardian.id);
     // No session issued yet — Part 2's Admin approval queue is what flips
     // this row to "active"; until then /login below will explicitly refuse
     // this account with a "waiting for approval" message rather than a
@@ -199,7 +202,7 @@ router.post("/signup", signupLimiter, validate(signupSchema), async (req, res) =
   res.status(201).json({ ok: true, status: "active", user: publicGuardian(guardian) });
 });
 
-router.post("/login", loginLimiter, validate(loginSchema), async (req, res) => {
+router.post("/login", loginEdgeLimiter, loginLimiter, validate(loginSchema), async (req, res) => {
   const { identifier, password } = req.body;
   const mobileCandidate = identifier.trim();
   const emailCandidate = identifier.trim().toLowerCase();
@@ -270,7 +273,7 @@ router.post("/login", loginLimiter, validate(loginSchema), async (req, res) => {
 });
 
 
-router.post("/children", signupLimiter, verifyCsrfToken, validate(addChildSchema), async (req, res) => {
+router.post("/children", signupEdgeLimiter, signupLimiter, verifyCsrfToken, validate(addChildSchema), async (req, res) => {
   let payload;
   try {
     const { verifyRequestToken } = require("../middleware/auth");
@@ -307,10 +310,7 @@ router.post("/children", signupLimiter, verifyCsrfToken, validate(addChildSchema
     return res.status(409).json({ error: message });
   }
 
-  let matchCount = 2;
-  if (normalizeName(student.name) === normalizeName(studentName)) matchCount += 1;
-  if (student.guardianMobile && normalizeMobile(student.guardianMobile) === normalizeMobile(guardianMobile)) matchCount += 1;
-  const status = matchCount >= 3 ? "active" : "pending";
+  const { matchCount, status } = matchGuardian(student, { studentName, guardianMobile });
   const createdAt = new Date().toISOString();
 
   await db.run(
@@ -325,6 +325,8 @@ router.post("/children", signupLimiter, verifyCsrfToken, validate(addChildSchema
     label: `Guardian child link (${status}): ${guardian.name} → student #${student.id}`,
     details: { guardianId: guardian.id, studentId: student.id, matchCount, status },
   });
+
+  if (status === "pending") await notifyPending(`${guardian.name} → ${student.name}`, guardian.id);
 
   res.status(201).json({
     ok: true,

@@ -4326,3 +4326,15 @@ Status: কোড শেষ, `npm run check` ও আসল মেশিনে �
 - দেরিতে বা দুইবার পৌঁছানো পাঞ্চে হাজিরা ঠিক থাকে।
 - `hardware-bridge` পাঞ্চ আগে `pending-punches.json`-এ রাখে, সার্ভার পেলে পাঠায়।
 - ADMS endpoint সেভ ব্যর্থ হলে `OK` বলে না, যাতে মেশিন আবার পাঠায়।
+
+## নিরাপত্তা, গতি ও ফোনের ডিজাইন (2026-12-23)
+
+Status: কোড শেষ। লাইভে দেওয়ার পর গতি মেপে মিলিয়ে দেখা বাকি।
+
+- অভিভাবক সাইনআপ: ভর্তির সময়ের অভিভাবকের মোবাইল মিললেই শুধু নিজে নিজে চালু হয় (`server/src/lib/guardianMatch.js`),
+  বাকি সব অ্যাডমিনের অনুমোদনে। আগের নিয়মে চালু হওয়া সংযোগ (`matchCount = 3`, `reviewedAt` খালি) সেটিংস → অভিভাবকের অনুমোদনে দেখায়।
+- পাসওয়ার্ড বদলালে ওই স্টাফের পুরোনো সব লগইন বাতিল (টোকেনের `pwd` ছাপ, `middleware/auth.js`)। ছাপহীন পুরোনো টোকেন ৭ দিনে নিজে শেষ হয়।
+- অনুরোধের সীমা এখন আসল দর্শকের ঠিকানায় (`server/src/lib/clientIp.js`)। নতুন limiter-এ `clientLimiter` ব্যবহার করুন, সরাসরি `rateLimit` নয়।
+- কোন মাদ্রাসা তা ৬০ সেকেন্ড মনে রাখা হয় (`registryDb.cachedInstitution`)। `registry.institutions` বদলায় এমন নতুন ফাংশন `forgetsInstitutions` দিয়ে export করুন।
+- ফন্ট নিজের সাইট থেকে (`@fontsource-variable/noto-sans-bengali`); recharts শুধু ড্যাশবোর্ডে; `/assets/*` এক বছর ক্যাশ।
+- বাকি: `zod` 4 ও `googleapis` বড় আপগ্রেড, 2FA, Render-এর region যাচাই।

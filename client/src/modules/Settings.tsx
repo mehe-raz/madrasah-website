@@ -1006,13 +1006,15 @@ export function Settings() {
     return map[table] || labels[table] || table;
   };
 
+  const unverifiedGuardianLinks = guardianApprovals.unverifiedLinks ?? [];
+
   const reviewGuardianAccount = async (id: number, action: "approve" | "reject") => {
     const key = `account-${id}`;
     setGuardianReviewKey(key);
     try {
       await api.reviewGuardianAccount(id, action);
       await refreshGuardianApprovals();
-      setMsg(action === "approve" ? "Guardian account approved" : "Guardian account rejected");
+      setMsg(action === "approve" ? t.guardianReview.approvedMsg : t.guardianReview.rejectedMsg);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Review failed");
     } finally {
@@ -1026,7 +1028,7 @@ export function Settings() {
     try {
       await api.reviewGuardianChildLink(guardianId, studentId, action);
       await refreshGuardianApprovals();
-      setMsg(action === "approve" ? "Child link approved" : "Child link rejected");
+      setMsg(action === "approve" ? t.guardianReview.approvedMsg : t.guardianReview.rejectedMsg);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Review failed");
     } finally {
@@ -1476,7 +1478,7 @@ export function Settings() {
             <div className="settings-card">
               <SectionHeader title={t.settings.backup} open={editBackup} onToggle={() => setEditBackup((v) => !v)} />
               {authUser?.role === "Super Admin" && <BackupStatusCard refreshKey={backupStatusRefresh} />}
-              <p className="backup-hint">Download a full database backup as JSON (encrypted if configured).</p>
+              <p className="backup-hint">{t.settings.backupDescription}</p>
               {!editBackup && backupConfig && (
                 <div className="mt-12">
                   <InfoRow label="Automatic backup" value={backupConfig.enabled ? "Enabled" : "Disabled"} />
@@ -1727,7 +1729,7 @@ export function Settings() {
           {manageUsers && (
             <div className="settings-card">
               <SectionHeader
-                title={`Pending Guardian Approvals (${guardianApprovals.accounts.length + guardianApprovals.childLinks.length})`}
+                title={`${t.guardianReview.title} (${guardianApprovals.accounts.length + guardianApprovals.childLinks.length + unverifiedGuardianLinks.length})`}
                 open={editGuardianApprovals}
                 onToggle={() => setEditGuardianApprovals((v) => !v)}
               />
@@ -1742,12 +1744,12 @@ export function Settings() {
                         <div className="user-info">
                           <div className="user-name">{item.name}</div>
                           <div className="user-meta">
-                            Account signup · {item.mobile || item.email || "No contact"}
-                            {item.students.map((student) => ` · ${student.name} (${student.class}, Roll ${student.roll}) · ${student.matchCount ?? 2}/4 matched`).join("")}
+                            {t.guardianReview.accountSignup} · {item.mobile || item.email || "—"}
+                            {item.students.map((student) => ` · ${student.name} (${student.class}, ${t.guardianReview.roll} ${student.roll}) · ${t.guardianReview.matched} ${student.matchCount ?? 2}/4`).join("")}
                           </div>
                         </div>
-                        <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianAccount(item.id, "approve")} className="btn-xs btn-xs--save">Approve</button>
-                        <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianAccount(item.id, "reject")} className="btn-xs btn-xs--delete">Reject</button>
+                        <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianAccount(item.id, "approve")} className="btn-xs btn-xs--save">{t.guardianReview.approve}</button>
+                        <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianAccount(item.id, "reject")} className="btn-xs btn-xs--delete">{t.guardianReview.reject}</button>
                       </div>
                     );
                   })}
@@ -1759,17 +1761,38 @@ export function Settings() {
                         <div className="user-info">
                           <div className="user-name">{item.guardianName} → {item.studentName}</div>
                           <div className="user-meta">
-                            Add child · {item.studentClass}, Roll {item.studentRoll} · {item.matchCount ?? 2}/4 matched
+                            {t.guardianReview.addChild} · {item.studentClass}, {t.guardianReview.roll} {item.studentRoll} · {t.guardianReview.matched} {item.matchCount ?? 2}/4
                           </div>
                         </div>
-                        <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianChildLink(item.guardianId, item.studentId, "approve")} className="btn-xs btn-xs--save">Approve</button>
-                        <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianChildLink(item.guardianId, item.studentId, "reject")} className="btn-xs btn-xs--delete">Reject</button>
+                        <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianChildLink(item.guardianId, item.studentId, "approve")} className="btn-xs btn-xs--save">{t.guardianReview.approve}</button>
+                        <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianChildLink(item.guardianId, item.studentId, "reject")} className="btn-xs btn-xs--delete">{t.guardianReview.reject}</button>
                       </div>
                     );
                   })}
 
                   {!guardianApprovalsLoading && !guardianApprovals.accounts.length && !guardianApprovals.childLinks.length && (
-                    <p className="field-block__label">No pending guardian requests.</p>
+                    <p className="field-block__label">{t.guardianReview.none}</p>
+                  )}
+
+                  {!guardianApprovalsLoading && unverifiedGuardianLinks.length > 0 && (
+                    <>
+                      <p className="field-block__label">{t.guardianReview.unverifiedHint}</p>
+                      {unverifiedGuardianLinks.map((item) => {
+                        const key = `child-${item.guardianId}-${item.studentId}`;
+                        return (
+                          <div key={key} className="user-row">
+                            <div className="user-info">
+                              <div className="user-name">{item.guardianName} → {item.studentName}</div>
+                              <div className="user-meta">
+                                {item.studentClass}, {t.guardianReview.roll} {item.studentRoll} · {t.guardianReview.accountContact}: {item.mobile || item.email || "—"} · {t.guardianReview.savedMobile}: {item.studentGuardianMobile || "—"}
+                              </div>
+                            </div>
+                            <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianChildLink(item.guardianId, item.studentId, "approve")} className="btn-xs btn-xs--save">{t.guardianReview.known}</button>
+                            <button type="button" disabled={guardianReviewKey === key} onClick={() => reviewGuardianChildLink(item.guardianId, item.studentId, "reject")} className="btn-xs btn-xs--delete">{t.guardianReview.block}</button>
+                          </div>
+                        );
+                      })}
+                    </>
                   )}
                 </div>
               )}

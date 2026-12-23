@@ -133,7 +133,7 @@ export function Login() {
               <br />
               <button type="button" onClick={() => setMode("register")} style={linkBtn}>{t.auth.firstSetup}</button>
               <br />
-              <button type="button" onClick={() => navigate("/?clearTenant=1")} style={linkBtn}>Public site</button>
+              <button type="button" onClick={() => navigate("/?clearTenant=1")} style={linkBtn}>{t.auth.publicSite}</button>
             </>
           )}
           {mode !== "login" && (

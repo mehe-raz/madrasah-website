@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from "../data/mockData";
 import { bn, type Dict } from "../i18n/bn";
 import { en } from "../i18n/en";
 import { api } from "../lib/api";
+import { wasStaffSession } from "../lib/offlineSession";
 import type { ClassOption, ClassTreeNode, Settings, User } from "../types";
 
 type Lang = "bn" | "en";
@@ -138,10 +139,25 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const loadPublicBranding = useCallback(async () => {
+    try {
+      const { name, logo, address, phone } = await api.getPublicSettings();
+      setSettings((s) => ({ ...s, name: name || s.name, logo: logo || s.logo, address: address || s.address, phone: phone || s.phone }));
+    } catch {
+      /* the neutral default name stays */
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     const run = () => {
       if (cancelled) return;
+      // Before login the staff lists are refused anyway; only the public name and
+      // logo are needed (login pages). AuthContext loads the rest after login.
+      if (!wasStaffSession()) {
+        void loadPublicBranding();
+        return;
+      }
       refreshSettings();
       refreshClassOptions();
       refreshClassTree();
@@ -161,7 +177,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       if (win.cancelIdleCallback && typeof handle === "number") win.cancelIdleCallback(handle);
       else window.clearTimeout(handle);
     };
-  }, [refreshSettings, refreshClassOptions, refreshClassTree]);
+  }, [refreshSettings, refreshClassOptions, refreshClassTree, loadPublicBranding]);
 
   useEffect(() => {
     applyTheme(theme);

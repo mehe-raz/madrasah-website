@@ -1,12 +1,12 @@
 const express = require("express");
-const rateLimit = require("express-rate-limit");
+const { clientLimiter } = require("../lib/clientIp");
 const { cloudinary, configureOnce, isConfigured } = require("../lib/cloudinary");
 const { canAccess } = require("../middleware/rbac");
 const { validateUpload } = require("../lib/uploadValidation");
 
 const router = express.Router();
 
-const uploadLimiter = rateLimit({
+const uploadLimiter = clientLimiter({
   windowMs: 60 * 1000,
   max: 30,
   standardHeaders: true,

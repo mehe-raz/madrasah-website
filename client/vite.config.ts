@@ -62,13 +62,12 @@ export default defineConfig({
       output: {
         // Split heavy/stable third-party code into its own chunks so the
         // browser can cache them separately from app code. React itself
-        // rarely changes between deploys, and recharts is only needed on
-        // pages with charts — bundling both into every page's chunk meant
-        // a full re-download on every app update even when neither library
-        // changed.
+        // rarely changes between deploys. recharts is NOT named here: a
+        // named chunk also collected small shared helpers, which made every
+        // page (even login) download all of it. Left alone, it stays inside
+        // the dashboard's lazily loaded charts.
         manualChunks(id) {
           if (id.includes('node_modules')) {
-            if (id.includes('recharts')) return 'charts'
             if (
               id.includes('react-dom') ||
               id.includes('/react/') ||

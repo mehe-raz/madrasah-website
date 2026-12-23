@@ -56,7 +56,7 @@ export function Topbar({ onToggleSidebar, onLogout }: TopbarProps) {
       </button>
 
       <div style={{ flex: 1, minWidth: 0 }}>
-        <span style={{ fontSize: 14, color: C.muted, fontWeight: 700 }}>{title}</span>
+        <span className="topbar__title" style={{ fontSize: 14, color: C.muted, fontWeight: 700 }}>{title}</span>
       </div>
 
       <span className="hide-mobile" style={{ fontSize: 13, color: C.muted, fontWeight: 700 }}>

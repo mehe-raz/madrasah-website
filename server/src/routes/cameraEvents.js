@@ -20,7 +20,7 @@
 // ============================================================================
 
 const express = require("express");
-const rateLimit = require("express-rate-limit");
+const { clientLimiter } = require("../lib/clientIp");
 const db = require("../db");
 const { validate } = require("../middleware/validate");
 const { cameraEventSchema } = require("../lib/cameraSchemas");
@@ -32,7 +32,7 @@ const router = express.Router();
 // Same 60/min ceiling as deviceAttendance.js's devicePunchLimiter — one
 // bridge machine forwarding Frigate events for several cameras at once is
 // a comparable traffic shape to a busy gate.
-const cameraEventLimiter = rateLimit({
+const cameraEventLimiter = clientLimiter({
   windowMs: 1 * 60 * 1000,
   max: 60,
   message: { error: "একটু পরে আবার চেষ্টা করুন" },
