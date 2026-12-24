@@ -128,7 +128,10 @@ const SIREN_SECONDS = z.number().int().min(3, "কমপক্ষে ৩ সে�
 // "" = the siren, a ready tone, or "s12" = the institution's own (lib/alarmTones.js)
 const SOUND = z.string().regex(/^(|bell|chime|beep|s[1-9]\d{0,8})$/).optional().default("");
 const cameraSirenSchema = z.object({ on: z.boolean(), seconds: SIREN_SECONDS.optional().default(10), sound: SOUND });
-const cameraSaySchema = z.object({ seconds: SIREN_SECONDS.optional().default(10), sound: SOUND });
+// The camera's siren for so many seconds before our own sound (0 = not at all), and both so many times.
+const SIREN_FIRST = z.number().int().min(0).max(60, "সাইরেন সর্বোচ্চ ৬০ সেকেন্ড").optional().default(0);
+const ROUNDS = z.number().int().min(1).max(10, "সর্বোচ্চ ১০ বার").optional().default(1);
+const cameraSaySchema = z.object({ seconds: SIREN_SECONDS.optional().default(10), sound: SOUND, sirenFirst: SIREN_FIRST, rounds: ROUNDS });
 const alarmSoundSchema = z.object({ name: z.string().trim().min(1, "একটা নাম দিন").max(40), data: z.string().min(60).max(900_000) });
 
 const DATE_OR_EMPTY = z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]);
@@ -142,6 +145,8 @@ const cameraAlarmSchema = z
     seconds: SIREN_SECONDS,
     sound: SOUND,
     playOn: z.enum(["camera", "cloud", "computer", "both", "voice"]).optional().default("camera"),
+    sirenFirst: SIREN_FIRST,
+    rounds: ROUNDS,
     skipHolidays: z.boolean().optional().default(false),
     pauseFrom: DATE_OR_EMPTY.optional().default(""),
     pauseTo: DATE_OR_EMPTY.optional().default(""),

@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const imou = require("../imouCloud.js");
-const { dueKey, ring, stop } = require("../cameraAlarms.js");
+const { dueKey, ring, mix, stop } = require("../cameraAlarms.js");
 const { mustRun } = require("../idle.js");
 const { cameraAlarmSchema } = require("../cameraSchemas.js");
 const sounds = require("../cameraSounds.js");
@@ -40,7 +40,7 @@ describe("camera alarm time", () => {
     const body = { cameraId: 2, atTime: "08:00", days: [5, 0, 5], seconds: 10 };
     expect(cameraAlarmSchema.parse(body)).toMatchObject({ days: "0,5", active: true, skipHolidays: false, pauseFrom: "" });
     expect(cameraAlarmSchema.parse({ ...body, collect: "both", collectCameraId: 1 })).toMatchObject({ collect: "both", collectMinutes: 30, collectCameraId: 1 });
-    for (const bad of [{ atTime: "24:00" }, { days: [7] }, { seconds: 301 }, { sound: "s0" }, { sound: "../x" }, { playOn: "phone" }, { pauseTo: "2026-12-24" }, { collect: "late" }, { collect: "faces", collectCameraId: 1 }, { collect: "study", collectCameraId: 1, collectMinutes: 1 }, { pauseFrom: "2026-12-24", pauseTo: "2026-12-01" }]) {
+    for (const bad of [{ atTime: "24:00" }, { days: [7] }, { seconds: 301 }, { sound: "s0" }, { sound: "../x" }, { playOn: "phone" }, { pauseTo: "2026-12-24" }, { collect: "late" }, { sirenFirst: 61 }, { rounds: 0 }, { collect: "faces", collectCameraId: 1 }, { collect: "study", collectCameraId: 1, collectMinutes: 1 }, { pauseFrom: "2026-12-24", pauseTo: "2026-12-01" }]) {
       expect(cameraAlarmSchema.safeParse({ ...body, ...bad }).success).toBe(false);
     }
   });
@@ -94,6 +94,55 @@ describe("siren", () => {
     await ring(account, "SN", "0", 10);
     answer = () => "DV2003";
     await expect(ring(account, "SN", "0", 10)).rejects.toThrow("সাইরেন বাজানো যায় না");
+  });
+
+  describe("in turns with our own sound", () => {
+    const talk = (fails = 0) => async () => {
+      if (fails-- > 0) throw new Error("ব্যস্ত");
+      sent.push("sound");
+      return { done: new Promise((r) => setTimeout(r, 7000)) };
+    };
+    const heard = () => sent.filter((s) => s !== "duration");
+    const start = (more) => {
+      const over = mix(account, "SN", "0", Buffer.alloc(0), { sirenFirst: 5, seconds: 7, rounds: 2, talk: talk(), ...more });
+      over.catch(() => {});
+      return over;
+    };
+
+    it("siren, pause, sound, and again", async () => {
+      const over = start();
+      await vi.advanceTimersByTimeAsync(7900);
+      expect(heard()).toEqual(["start", "stop"]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(heard()).toEqual(["start", "stop", "sound"]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(heard()).toEqual(["start", "stop", "sound", "start", "stop", "sound"]);
+      expect(await over).toBe("");
+    });
+    it("ends when told to", async () => {
+      const over = start({ rounds: 5 });
+      await vi.advanceTimersByTimeAsync(2000);
+      await stop(account, "SN", "0");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(heard()).toEqual(["start", "stop"]);
+      expect(await over).toBe("");
+    });
+    it("one of them alone is better than silence", async () => {
+      let over = start({ talk: talk(1) });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await over).toBe(""); // tried again
+      over = start({ talk: talk(99) });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await over).toBe("ব্যস্ত");
+      answer = () => "DV2003"; // no siren
+      sent = [];
+      over = start({ rounds: 1 });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect([await over, sent.includes("sound")]).toEqual(["", true]);
+      over = start({ rounds: 1, talk: talk(99) });
+      await vi.advanceTimersByTimeAsync(120_000);
+      await expect(over).rejects.toThrow("ব্যস্ত");
+    });
   });
 });
 

@@ -60,7 +60,7 @@ const {
 } = require("../lib/cameraSchemas");
 const { STREAM_TOKEN_TTL, signStreamToken, mediaLink } = require("../lib/cameraStreamAuth");
 const { imouAccount, sealSecret, openSecret } = require("../lib/imouAccount");
-const { ring, stop } = require("../lib/cameraAlarms");
+const { ring, mix, stop } = require("../lib/cameraAlarms");
 const { canPlay, soundLink, upload } = require("../lib/cameraSounds");
 const { MAX_SOUNDS, lengthOf, soundFile } = require("../lib/alarmTones");
 const { normalizeSchedule } = require("../lib/gateRules");
@@ -252,7 +252,8 @@ router.get("/alarms", async (_req, res) => {
   res.json(await db.all('SELECT * FROM camera_alarms ORDER BY "atTime", id'));
 });
 
-const ALARM_FIELDS = ["cameraId", "name", "atTime", "days", "seconds", "sound", "playOn", "skipHolidays", "pauseFrom", "pauseTo", "active", "collect", "collectMinutes", "collectCameraId"];
+const SAY_WAIT_MS = 25_000;
+const ALARM_FIELDS = ["cameraId", "name", "atTime", "days", "seconds", "sound", "playOn", "skipHolidays", "pauseFrom", "pauseTo", "active", "collect", "collectMinutes", "collectCameraId", "sirenFirst", "rounds"];
 
 router.post("/alarms", validate(cameraAlarmSchema), async (req, res) => {
   if (!(await imouCamera(req.body.cameraId))) return res.status(400).json({ error: "Imou ক্যামেরা বেছে নিন" });
@@ -332,8 +333,18 @@ router.post("/:id/say", validate(cameraSaySchema), withImou(async (req, res) => 
   if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
   const wav = await soundFile(req.body.sound);
   if (!wav) return res.status(404).json({ error: "আওয়াজটা পাওয়া যায়নি" });
-  const { done } = await speak(await imouAccount(), camera.imouDeviceId, camera.imouChannelId || "0", wav, req.body.seconds);
-  done.catch((e) => console.error("[camera-say]", e.message));
+  const where = [await imouAccount(), camera.imouDeviceId, camera.imouChannelId || "0"];
+  let note = "";
+  if (req.body.sirenFirst) {
+    // Answers when our sound begins, so that the page can say why it did not.
+    note = await new Promise((resolve, reject) => {
+      mix(...where, wav, { ...req.body, onSpeak: () => resolve("") }).then(resolve, reject);
+      setTimeout(() => resolve(""), SAY_WAIT_MS).unref();
+    });
+  } else {
+    const { done } = await speak(...where, wav, req.body.seconds);
+    done.catch((e) => console.error("[camera-say]", e.message));
+  }
   await recordAudit({
     action: "camera_say",
     actor: req.user,
@@ -342,7 +353,7 @@ router.post("/:id/say", validate(cameraSaySchema), withImou(async (req, res) => 
     label: `ক্যামেরায় আওয়াজ বাজানো হয়েছে: ${camera.name}`,
     details: req.body,
   });
-  res.json({ ok: true });
+  res.json({ ok: true, note });
 }));
 
 router.get("/:id/own-sound", withImou(async (req, res) => {

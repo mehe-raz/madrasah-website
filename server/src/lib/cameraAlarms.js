@@ -3,6 +3,7 @@
 const { bdDate, bdMinutesOfDay } = require("./bdTime");
 const imou = require("./imouCloud");
 const sounds = require("./cameraSounds");
+const { speak } = require("./imouTalk");
 
 // A server that was restarting at the exact minute still rings a little late.
 const GRACE_MINUTES = 2;
@@ -74,12 +75,65 @@ async function ring(account, deviceId, channelId, seconds, own = null) {
   return why;
 }
 
+const PAUSE_MS = 3000; // between the siren and our sound
+const mixing = new Map(); // camera -> the newest mix(), so that "stop" ends it
+
+/**
+ * The camera's siren, a pause, our own sound, and that so many rounds. Returns
+ * at the end why our sound was never heard ("" = it was); throws if there was no
+ * sound at all. onSpeak: our sound begins.
+ */
+async function mix(account, deviceId, channelId, wav, { sirenFirst, seconds, rounds, pauseMs = PAUSE_MS, talk = speak, onSpeak = () => {} }) {
+  const camera = cameraKey(account, deviceId, channelId);
+  const mine = {};
+  mixing.set(camera, mine);
+  const goesOn = () => mixing.get(camera) === mine;
+  let siren = false;
+  let spoken = false;
+  let why;
+  const sirenNow = async () => {
+    try {
+      await ring(account, deviceId, channelId, sirenFirst);
+      siren = true;
+      await wait(sirenFirst * 1000 + pauseMs);
+    } catch (e) {
+      why = e;
+    }
+  };
+  const speakNow = async () => {
+    for (let left = 2; left && goesOn(); left--) {
+      try {
+        const { done } = await talk(account, deviceId, channelId, wav, seconds);
+        onSpeak();
+        await done;
+        spoken = true;
+        return;
+      } catch (e) {
+        why = e;
+        await wait(pauseMs);
+      }
+    }
+  };
+  for (let round = 1; goesOn(); round++) {
+    await sirenNow();
+    if (goesOn()) await speakNow();
+    if (round >= rounds) break;
+    if (goesOn()) await wait(pauseMs);
+  }
+  if (!goesOn()) return "";
+  mixing.delete(camera);
+  if (spoken) return "";
+  if (!siren) throw why;
+  return why.message;
+}
+
 /** "Stop" pressed by a person. */
 async function stop(account, deviceId, channelId) {
   const camera = cameraKey(account, deviceId, channelId);
+  mixing.delete(camera);
   ringing.set(camera, (ringing.get(camera) || 0) + 1);
   await silence(account, deviceId, channelId);
   sounds.useSiren(account, deviceId).catch((e) => console.error("[camera-alarm] sound not changed back:", e.message));
 }
 
-module.exports = { dueKey, ring, stop };
+module.exports = { dueKey, ring, mix, stop };

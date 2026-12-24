@@ -26,6 +26,8 @@ const NEW_ALARM = {
   pauseFrom: "",
   pauseTo: "",
   active: true,
+  sirenFirst: 0,
+  rounds: 1,
   collect: "" as const,
   collectMinutes: 30,
   collectCameraId: null as number | null,
@@ -41,12 +43,12 @@ const CALLS = [
 ] as const;
 
 const dayList = (days: string) => (days ? days.split(",").map(Number) : []);
-const toInput = ({ cameraId, name, atTime, days, seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active, collect, collectMinutes, collectCameraId }: CameraAlarm): CameraAlarmInput => ({
-  cameraId, name, atTime, days: dayList(days), seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active, collect, collectMinutes, collectCameraId,
+const toInput = ({ cameraId, name, atTime, days, seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active, sirenFirst, rounds, collect, collectMinutes, collectCameraId }: CameraAlarm): CameraAlarmInput => ({
+  cameraId, name, atTime, days: dayList(days), seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active, sirenFirst, rounds, collect, collectMinutes, collectCameraId,
 });
 
 export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const c = t.cameras;
   const dayNames = [t.gate.day0, t.gate.day1, t.gate.day2, t.gate.day3, t.gate.day4, t.gate.day5, t.gate.day6];
 
@@ -163,7 +165,11 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
         if (why !== "") throw new Error(whyNot(why ?? "NO_ANSWER"));
         return;
       }
-      if (byCloud) return api.cameras.say(form.cameraId, { seconds: form.seconds, sound: form.sound });
+      if (byCloud) {
+        const { note: why } = await api.cameras.say(form.cameraId, { seconds: form.seconds, sound: form.sound, sirenFirst: form.sirenFirst, rounds: form.rounds });
+        if (why) setError(`${c.soundSirenInstead}: ${why}`);
+        return;
+      }
       const { note: why } = await api.cameras.siren(form.cameraId, { on: true, seconds: form.seconds, sound: form.sound });
       if (why) setError(`${c.soundSirenInstead}: ${why}`);
     }, (byVoice || byCloud ? c.voiceStarted : c.sirenStarted).replace("{n}", String(form.seconds)));
@@ -310,7 +316,25 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
           </div>
         )}
         {onCamera && form.sound && can[form.cameraId] && <p className="page-subtitle">{c.soundCameraCan}</p>}
-        {byCloud && <p className="page-subtitle">{c.cloudHint}</p>}
+        {byCloud && (
+          <>
+            <label className="events-filter-toggle">
+              <input type="checkbox" checked={form.sirenFirst > 0} onChange={(e) => change(e.target.checked ? { sirenFirst: 5, rounds: 2 } : { sirenFirst: 0, rounds: 1 })} />
+              <span>{c.mixOn}</span>
+            </label>
+            {form.sirenFirst > 0 && (
+              <div className="form-grid">
+                <Field label={c.mixSiren}>
+                  <Input type="number" min={1} max={60} value={form.sirenFirst} onChange={(e) => change({ sirenFirst: Math.max(1, Number(e.target.value)) })} />
+                </Field>
+                <Field label={c.mixRounds}>
+                  <Input type="number" min={1} max={10} value={form.rounds} onChange={(e) => change({ rounds: Number(e.target.value) })} />
+                </Field>
+              </div>
+            )}
+            <p className="page-subtitle">{c.cloudHint}</p>
+          </>
+        )}
         {byVoice && <p className="page-subtitle">{canSay ? c.voiceHint : c.voiceElsewhere}</p>}
         {deviceId && reach?.id === deviceId && (reach.why ? <div className="alert alert--amber">{whyNot(reach.why)}</div> : <p className="page-subtitle">{c.voiceReady}</p>)}
         {onComputer && !byVoice && <p className="page-subtitle">{here ? c.onComputerHint : c.onComputerElsewhere}</p>}
@@ -429,6 +453,7 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
                 a.playOn === "voice" ? c.viaComputer : a.playOn === "cloud" ? c.viaCloud : a.playOn !== "camera" && c.onComputer,
               ].filter(Boolean).join(" + ")}{" "}
               · {a.seconds}s
+              {a.playOn === "cloud" && a.sirenFirst > 0 && ` · ${tr("cameras.mixLine", { s: String(a.sirenFirst), n: String(a.rounds) })}`}
               {a.collect && ` · ${{ late: c.collectLate, study: c.collectStudy, both: c.collectBoth }[a.collect]} (${cameras.find((cam) => cam.id === a.collectCameraId)?.name ?? "–"}, ${a.collectMinutes} ${c.minutesShort})`}
               {a.pauseFrom && ` · ${c.alarmPaused}: ${a.pauseFrom}${a.pauseTo ? ` – ${a.pauseTo}` : ""}`}
             </div>

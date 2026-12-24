@@ -7,7 +7,7 @@ const tenantContext = require("./tenantContext");
 const { imouAccount } = require("./lib/imouAccount");
 const { normalizeSchedule } = require("./lib/gateRules");
 const { bdDate } = require("./lib/bdTime");
-const { dueKey, ring } = require("./lib/cameraAlarms");
+const { dueKey, ring, mix } = require("./lib/cameraAlarms");
 const { soundLink } = require("./lib/cameraSounds");
 const { soundFile } = require("./lib/alarmTones");
 const { speak } = require("./lib/imouTalk");
@@ -85,6 +85,11 @@ async function fire(code, id, key) {
   for (let n = 1; job.account && n <= TRIES; n++) {
     try {
       const where = [job.account, job.camera.imouDeviceId, job.camera.imouChannelId || "0"];
+      if (job.wav && job.alarm.sirenFirst) {
+        note = await mix(...where, job.wav, job.alarm);
+        result = "";
+        break; // it has tried again by itself, and must not start anew
+      }
       if (job.wav && n < TRIES) {
         const { done } = await speak(...where, job.wav, job.alarm.seconds);
         done.catch((e) => console.error(`[camera-alarm] ${code || "main"} #${id} cut short:`, e.message));

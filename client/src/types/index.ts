@@ -1125,6 +1125,9 @@ export interface CameraAlarm {
   sound: string;
   /** voice: the camera's loudspeaker, but the Windows program speaks through it */
   playOn: "camera" | "cloud" | "computer" | "both" | "voice";
+  /** cloud only: the siren for so many seconds before the sound (0 = not), and both so many times. */
+  sirenFirst: number;
+  rounds: number;
   /** What the Windows program collects afterwards (docs/CLASS_ATTENTION.md), for how long, on which camera. */
   collect: "" | "late" | "study" | "both";
   collectMinutes: number;

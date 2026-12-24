@@ -1660,8 +1660,8 @@ export const api = {
     siren: (id: number, body: { on: boolean; seconds?: number; sound?: string }) =>
       request<{ ok: boolean; note: string }>(`/cameras/${id}/siren`, { method: "POST", body: JSON.stringify(body) }),
     /** One of our sounds through the camera's loudspeaker, sent by the server. */
-    say: (id: number, body: { seconds: number; sound: string }) =>
-      request<{ ok: boolean }>(`/cameras/${id}/say`, { method: "POST", body: JSON.stringify(body) }),
+    say: (id: number, body: { seconds: number; sound: string; sirenFirst: number; rounds: number }) =>
+      request<{ ok: boolean; note: string }>(`/cameras/${id}/say`, { method: "POST", body: JSON.stringify(body) }),
     listAlarms: () => request<CameraAlarm[]>("/cameras/alarms"),
     saveAlarm: (id: number | null, body: CameraAlarmInput) =>
       request<CameraAlarm>(id ? `/cameras/alarms/${id}` : "/cameras/alarms", {
