@@ -11,7 +11,7 @@ import { SkeletonCardList } from "../components/Skeleton";
 import { Badge } from "../components/Badge";
 import { Button, Card, Field, Input, Select } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
-import { takeWatchRequest } from "../lib/localCamera";
+import { watchRequest } from "../lib/localCamera";
 import { api } from "../lib/api";
 import { C } from "../theme/colors";
 import type {
@@ -857,7 +857,7 @@ export function Cameras() {
 
   const [imouUses, setImouUses] = useState(0);
   const onImouUse = useCallback(() => setImouUses((n) => n + 1), []);
-  const [watchRequest] = useState(takeWatchRequest);
+  const [sentBack] = useState(watchRequest);
   const sirenCameras = cameras.filter((cam) => cam.source === "imou" && cam.active);
 
   const loadBridges = () => {
@@ -920,8 +920,8 @@ export function Cameras() {
                 source={cam.source}
                 imouDeviceId={cam.imouDeviceId}
                 imouChannelId={cam.imouChannelId}
-                playNow={cam.id === watchRequest?.id}
-                whyImou={cam.id === watchRequest?.id ? watchRequest.why : ""}
+                playNow={cam.id === sentBack?.id}
+                whyImou={cam.id === sentBack?.id ? sentBack.why : ""}
                 onImouUse={onImouUse}
               />
             ))}

@@ -1980,6 +1980,7 @@ export const en = {
     routeOwn: "✓ Free: straight from the institution's own device",
     routeOwnNote: "No Imou data is used",
     whyNoHost: "Why Imou: no computer or phone at the institution is running as camera server.",
+    searchHere: "Look on this Wi-Fi (free)",
     whyNoPath: "Why Imou: this internet connection did not let us reach the institution's device directly. Try Wi-Fi or another SIM.",
     serverTitle: "This phone is the camera server now",
     serverKeep: "Keep this page open and the phone charging. Closing it stops the server.",

@@ -62,15 +62,21 @@ export function openAndroidServer(token: string, cameras: string[]): void {
   window.location.href = `intent://server?${query}#Intent;scheme=madrasahserver;package=${androidApp()};S.browser_fallback_url=${older};end`;
 }
 
-/** The camera the app sent back to be watched through Imou; read once. */
-export function takeWatchRequest(): { id: number; why: string } | null {
+let sentBack: { id: number; why: string; at: number } | null = null;
+const SENT_BACK_MS = 30_000;
+
+/**
+ * The camera the app sent back to be watched through Imou. React may build the
+ * page more than once before showing it, so it is not gone after one reading.
+ */
+export function watchRequest(): { id: number; why: string } | null {
   const url = new URL(window.location.href);
   const id = Number(url.searchParams.get("watch"));
-  if (!id) return null;
-  const why = url.searchParams.get("why") ?? "";
+  if (!id) return sentBack && Date.now() - sentBack.at < SENT_BACK_MS ? sentBack : null;
+  sentBack = { id, why: url.searchParams.get("why") ?? "", at: Date.now() };
   url.searchParams.delete("why");
   url.searchParams.delete("watch");
   url.searchParams.delete("app");
   window.history.replaceState(window.history.state, "", url);
-  return { id, why };
+  return sentBack;
 }

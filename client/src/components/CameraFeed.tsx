@@ -4,10 +4,11 @@
 // hls.js plays it (Chrome, Firefox, Edge, the apps); Safari plays HLS itself.
 // The link comes from GET /cameras/:id/stream-url and is short-lived; the
 // camera's real address never reaches this page.
-// In the Windows program and the Android app a camera on the same network is
-// watched directly instead (lib/localCamera.ts). From elsewhere it comes through
-// the institution's own computer or phone (lib/ownServer.ts), and only when that
-// is not possible through Imou.
+// In the Windows program a camera on the same network is watched directly
+// instead (lib/localCamera.ts). From elsewhere it comes through the institution's
+// own computer or phone (lib/ownServer.ts), and only when that is not possible
+// through Imou. The Android app asks the own server first: its search of the
+// Wi-Fi is another screen and takes long, for nothing when somebody is far away.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 // hls.js ভারী — শুধু ক্যামেরা স্ট্রিম চালুর সময় dynamic import (ধাপ ৪), পেজ লোডে নয়।
@@ -54,7 +55,7 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
   const c = t.cameras;
   const videoRef = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<FeedState>(playNow ? "loading" : "idle");
-  const [route, setRoute] = useState<Route>(() => (playNow && source === "imou" && canWatchOwn() ? "own" : "internet"));
+  const [route, setRoute] = useState<Route>("internet"); // also with playNow: the own server was asked before the app searched
   const own = useMemo(() => ownServerCamera(cameraId), [cameraId]);
   const local = route !== "internet";
   const [why, setWhy] = useState(whyImou);
@@ -84,17 +85,23 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
     setState("idle");
   };
 
+  const searchWithApp = async () => {
+    const mine = ++attempt.current;
+    setState("idle");
+    try {
+      const token = appToken.current || (await api.cameras.appToken(cameraId)).token;
+      if (mine === attempt.current) openAndroidCamera({ id: cameraId, deviceId: imouDeviceId, channel: imouChannelId, name, quality, token });
+    } catch {
+      if (mine === attempt.current) play("internet");
+    }
+  };
+
   const start = async () => {
     if (source !== "imou") return play("internet");
+    if (hasAndroidCamera()) return canWatchOwn() ? play("own") : searchWithApp();
     const camera = desktopCamera();
     const mine = ++attempt.current;
     try {
-      if (hasAndroidCamera()) {
-        const token = appToken.current || (await api.cameras.appToken(cameraId)).token;
-        if (mine !== attempt.current) return;
-        openAndroidCamera({ id: cameraId, deviceId: imouDeviceId, channel: imouChannelId, name, quality, token });
-        return;
-      }
       if (camera) {
         setError("");
         setState("searching");
@@ -136,6 +143,8 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
       setQuality("sd");
       return play(route);
     }
+    // The browser opens the app's screen only shortly after a press.
+    if (reason === "NO_HOST" && hasAndroidCamera() && navigator.userActivation?.isActive) return void searchWithApp();
     play("internet", reason); // it went away or cannot be shown: through Imou
   };
 
@@ -285,6 +294,7 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
           <strong>{route === "own" ? c.routeOwn : local ? c.routeDirect : c.routeImou}</strong>
           <span>{route === "own" ? c.routeOwnNote : local ? c.routeDirectNote : c.routeImouNote}</span>
           {!local && whyText && <span>{whyText}</span>}
+          {!local && hasAndroidCamera() && <Button onClick={searchWithApp}>{c.searchHere}</Button>}
         </div>
       )}
 
