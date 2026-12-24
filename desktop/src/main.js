@@ -23,6 +23,7 @@ const site = siteFrom(process.argv);
 const startPage = site + "/login";
 let win = null;
 let alarms = null;
+let cameras = null;
 
 // A second start only brings the first window forward: two at once would share one storage.
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -57,7 +58,7 @@ function start() {
 
 /** Cameras on this network, for the site's camera page only. */
 function allowLocalCameras(fromSite) {
-  const cameras = createLocalCameras({ store: createStore(path.join(app.getPath("userData"), "camera-codes.bin"), safeStorage) });
+  cameras = createLocalCameras({ store: createStore(path.join(app.getPath("userData"), "camera-codes.bin"), safeStorage) });
   const watched = new WeakSet();
   const isId = (v) => typeof v === "string" && /^[\w-]{1,64}$/.test(v);
   const forSite = (name, work) => ipcMain.handle(name, (event, ...args) => (fromSite(event) ? work(event, ...args) : null));
@@ -81,15 +82,16 @@ function allowLocalCameras(fromSite) {
   });
 }
 
-/** The site's alarms on this computer's loudspeaker. */
+/** The site's alarms on this computer's loudspeaker and, through it, the cameras'. */
 function allowAlarms(fromSite) {
-  alarms = createAlarms({ folder: path.join(app.getPath("userData"), "alarms"), ...alarmPlayer });
+  alarms = createAlarms({ folder: path.join(app.getPath("userData"), "alarms"), ...alarmPlayer, say: cameras.say, sayNothing: cameras.sayNothing });
   const forSite = (name, work) => ipcMain.handle(name, (event, ...args) => (fromSite(event) ? work(...args) : null));
   forSite("alarms:status", () => alarms.status());
   forSite("alarms:on", (on) => alarms.setOn(on));
   forSite("alarms:plan", (plan) => (Array.isArray(plan?.alarms) && Array.isArray(plan.holidays) ? alarms.setPlan(plan) : null));
   forSite("alarms:sound", (key, bytes) => typeof key === "string" && bytes instanceof Uint8Array && alarms.saveSound(key, bytes));
   forSite("alarms:stop", () => alarms.stop());
+  forSite("alarms:say", (request) => (/^[\w-]{1,64}$/.test(request?.deviceId ?? "") && typeof request.sound === "string" ? alarms.say(request) : null));
   setInterval(() => {
     try {
       alarms.check();

@@ -1,5 +1,6 @@
 /**
- * Rings the site's alarms with this computer's loudspeaker (docs/CAMERA_GUIDE.md).
+ * Rings the site's alarms with this computer's loudspeaker, or sends the sound
+ * to a camera's ("voice", talk.js). docs/CAMERA_GUIDE.md
  * The site hands over the timetable and the sounds; from then on it works
  * without internet and without anybody logged in, while this program runs.
  */
@@ -13,7 +14,7 @@ const MAX_BYTES = 1_000_000;
 
 /** The name of this ringing ("2026-12-24 08:00") if it is due now, else null. The same rules as server/src/lib/cameraAlarms.js. */
 function dueKey(alarm, holidays, now) {
-  if (alarm.playOn !== "computer" && alarm.playOn !== "both") return null;
+  if (!["computer", "both", "voice"].includes(alarm.playOn)) return null;
   const here = new Date(now + DHAKA_MS);
   const today = here.toISOString().slice(0, 10);
   const late = here.getUTCHours() * 60 + here.getUTCMinutes() - (Number(alarm.atTime.slice(0, 2)) * 60 + Number(alarm.atTime.slice(3, 5)));
@@ -26,8 +27,11 @@ function dueKey(alarm, holidays, now) {
   return alarm.active || (!alarm.days && alarm.lastRunKey === key) ? key : null;
 }
 
-/** play(bytes, seconds), stopPlaying() and stayAwake(on) are Electron's part (alarmPlayer.js). */
-function createAlarms({ folder, play, stopPlaying, stayAwake, now = Date.now }) {
+/**
+ * play(bytes, seconds), stopPlaying() and stayAwake(on) are Electron's part (alarmPlayer.js);
+ * say() and sayNothing() are localCameras.js.
+ */
+function createAlarms({ folder, play, stopPlaying, stayAwake, say, sayNothing = () => {}, now = Date.now }) {
   const file = path.join(folder, "alarms.json");
   const soundPath = (key) => path.join(folder, `${key}.wav`);
   let state = { on: false, alarms: [], holidays: [], rang: {} };
@@ -49,6 +53,23 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, now = Date.now }) 
   /** A missing sound must not mean silence. */
   const bytesOf = (key) => [key || "siren", "siren", "beep"].filter(has).map((k) => fs.readFileSync(soundPath(k)))[0] ?? null;
 
+  /** A camera that cannot be reached must not mean silence: then this computer rings. */
+  async function ringCamera(alarm, bytes) {
+    const failed = (why) => {
+      const rang = state.rang[alarm.id];
+      if (rang) rang.why = why;
+      save();
+      play(bytes, alarm.seconds);
+    };
+    const why = alarm.deviceId ? await say({ ...alarm, wav: bytes }, failed) : "NO_CAMERA";
+    if (why) failed(why);
+  }
+
+  const stop = () => {
+    stopPlaying();
+    sayNothing();
+  };
+
   function check() {
     if (!state.on) return;
     for (const alarm of state.alarms) {
@@ -61,18 +82,20 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, now = Date.now }) 
       const bytes = bytesOf(alarm.sound);
       state.rang[alarm.id] = { key, once, failed: !bytes };
       save();
-      if (bytes) play(bytes, alarm.seconds);
+      if (!bytes) continue;
+      if (alarm.playOn === "voice") ringCamera(alarm, bytes).catch((err) => console.error("[alarm]", err.message));
+      else play(bytes, alarm.seconds);
     }
   }
 
   return {
     check,
-    status: () => ({ on: state.on, rang: Object.fromEntries(Object.entries(state.rang).map(([id, r]) => [id, { at: r.key, failed: r.failed }])) }),
+    status: () => ({ on: state.on, rang: Object.fromEntries(Object.entries(state.rang).map(([id, r]) => [id, { at: r.key, failed: r.failed, why: r.why || "" }])) }),
     setOn(on) {
       state.on = on === true;
       save();
       awake();
-      if (!state.on) stopPlaying();
+      if (!state.on) stop();
     },
     /** The whole timetable; returns the sounds still missing here. */
     setPlan({ alarms, holidays }) {
@@ -84,6 +107,8 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, now = Date.now }) 
         seconds: Math.min(300, Math.max(3, Number(a.seconds) || 10)),
         sound: KEY.test(a.sound) ? a.sound : "",
         playOn: text(a.playOn),
+        deviceId: /^[\w-]{1,64}$/.test(a.imouDeviceId ?? "") ? a.imouDeviceId : "",
+        channel: Number(a.imouChannelId) || 0,
         skipHolidays: a.skipHolidays === true,
         pauseFrom: text(a.pauseFrom),
         pauseTo: text(a.pauseTo),
@@ -106,7 +131,12 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, now = Date.now }) 
       fs.renameSync(soundPath(key) + ".new", soundPath(key));
       return true;
     },
-    stop: () => stopPlaying(),
+    /** Now, through the camera: "" or why not. */
+    say: ({ deviceId, channel, sound, seconds }) => {
+      const bytes = KEY.test(sound || "siren") && bytesOf(sound);
+      return bytes ? say({ deviceId, channel, seconds: Math.min(300, Math.max(3, Number(seconds) || 10)), wav: bytes }) : "NO_SOUND";
+    },
+    stop,
   };
 }
 

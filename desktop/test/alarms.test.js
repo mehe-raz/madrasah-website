@@ -57,6 +57,38 @@ test("rings once, also after a restart, and never stays silent for want of a sou
   assert.equal(played.length, 3, "every Thursday");
 });
 
+test("a camera's own loudspeaker: rung by this computer, which rings itself if the camera cannot be reached", async () => {
+  const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "alarms-")), "alarms");
+  const said = [];
+  const played = [];
+  let answer = "";
+  let breakOff;
+  const alarms = createAlarms({
+    folder, play: (b, s) => played.push([b.toString(), s]), stopPlaying: () => {}, stayAwake: () => {}, now: () => at("08:00:01"),
+    say: async (request, onEnd) => ((breakOff = onEnd), said.push([request.deviceId, request.channel, request.seconds, request.wav.toString()]), answer),
+  });
+  alarms.setOn(true);
+  const plan = (more) => ({ alarms: [{ ...alarm, playOn: "voice", imouDeviceId: "SN1", imouChannelId: "0", ...more }], holidays: [] });
+  alarms.setPlan(plan({}));
+  alarms.saveSound("bell", wav("bell"));
+  alarms.check();
+  await new Promise(setImmediate);
+  assert.deepEqual([said, played], [[["SN1", 0, 10, "RIFFbell"]], []]);
+  breakOff("CLOSED");
+  assert.deepEqual(played, [["RIFFbell", 10]]);
+  assert.equal(alarms.status().rang[1].why, "CLOSED");
+  answer = "NO_CODE";
+  alarms.setPlan(plan({ id: 2 }));
+  alarms.check();
+  await new Promise(setImmediate);
+  assert.equal(alarms.status().rang[2].why, "NO_CODE");
+  alarms.setPlan(plan({ id: 3, imouDeviceId: undefined }));
+  alarms.check();
+  await new Promise(setImmediate);
+  assert.equal(alarms.status().rang[3].why, "NO_CAMERA");
+  assert.equal(played.length, 3);
+});
+
 test("the site may use the microphone, not the camera, and nobody else either", () => {
   const site = "https://school.example";
   assert.equal(mayUse("media", site + "/cameras", site, ["audio"]), true);

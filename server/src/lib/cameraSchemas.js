@@ -140,7 +140,7 @@ const cameraAlarmSchema = z
     days: z.array(z.number().int().min(0).max(6)).max(7).transform((d) => [...new Set(d)].sort().join(",")),
     seconds: SIREN_SECONDS,
     sound: SOUND,
-    playOn: z.enum(["camera", "computer", "both"]).optional().default("camera"),
+    playOn: z.enum(["camera", "computer", "both", "voice"]).optional().default("camera"),
     skipHolidays: z.boolean().optional().default(false),
     pauseFrom: DATE_OR_EMPTY.optional().default(""),
     pauseTo: DATE_OR_EMPTY.optional().default(""),

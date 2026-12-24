@@ -8,6 +8,7 @@ const dgram = require("dgram");
 const net = require("net");
 const os = require("os");
 const { watch, identify } = require("./rtsp");
+const { speak } = require("./talk");
 
 const PORT = 554;
 const KNOCK_MS = 1200;
@@ -135,8 +136,9 @@ function createStore(file, safeStorage) {
 }
 
 /** What the page may ask for. `send(id, message)` delivers to the page. */
-function createLocalCameras({ store, port = PORT, askPort, hosts }) {
+function createLocalCameras({ store, port = PORT, askPort, hosts, talkPort }) {
   const open = new Map(); // id -> close()
+  const talks = new Set();
   let nextId = 0;
 
   const hostOf = async (deviceId) => {
@@ -175,6 +177,36 @@ function createLocalCameras({ store, port = PORT, askPort, hosts }) {
         if (e.code === "WRONG_CODE") store.set(deviceId, { refused: true }); // kept, but not repeated by itself
         return { error: e.code || "NO_ANSWER" };
       }
+    },
+    /**
+     * Rings this WAV through the camera's loudspeaker. "" once it rings, else why not:
+     * NO_CODE, WRONG_CODE, or an error of talk.js. `onEnd(why)` if it breaks off later.
+     */
+    async say({ deviceId, channel, wav, seconds }, onEnd = () => {}) {
+      const { code, host, refused } = store.get(deviceId);
+      if (!code) return "NO_CODE";
+      if (refused) return "WRONG_CODE";
+      const at = (address) => speak({ host: address, port: talkPort, channel, password: code, wav, seconds });
+      const elsewhere = async () => {
+        const found = await hostOf(deviceId); // the router may have given it a new address
+        if (!found) throw Object.assign(new Error(), { code: "NO_ANSWER" });
+        return at(found);
+      };
+      try {
+        // A wrong login here is not remembered: watching may work with the same code.
+        const talk = await (host ? at(host).catch((e) => (e.code === "NO_ANSWER" ? elsewhere() : Promise.reject(e))) : elsewhere());
+        talks.add(talk);
+        talk.done.then(() => "", (e) => e.code || "CLOSED").then((why) => {
+          talks.delete(talk);
+          if (why) onEnd(why);
+        });
+        return "";
+      } catch (e) {
+        return e.code || "NO_ANSWER";
+      }
+    },
+    sayNothing() {
+      for (const talk of talks) talk.stop();
     },
     close(id) {
       open.get(id)?.();

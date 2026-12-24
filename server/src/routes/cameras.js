@@ -187,7 +187,7 @@ const alarmDetails = (a) => ({ atTime: a.atTime, days: a.days, seconds: a.second
 
 /** Sends an alarm's sound to the camera beforehand, so that it rings on time. */
 async function sendAhead(alarm) {
-  if (!alarm.sound || alarm.playOn === "computer" || !alarm.active) return;
+  if (!alarm.sound || alarm.playOn === "computer" || alarm.playOn === "voice" || !alarm.active) return;
   const camera = await imouCamera(alarm.cameraId);
   const account = camera && (await imouAccount().catch(() => null));
   if (!account) return;
@@ -201,7 +201,10 @@ async function sendAhead(alarm) {
 router.get("/alarm-plan", async (_req, res) => {
   const schedule = await db.get("SELECT value FROM settings WHERE key = 'gateSchedule'");
   res.json({
-    alarms: await db.all("SELECT * FROM camera_alarms ORDER BY id"),
+    alarms: await db.all(
+      `SELECT a.*, c."imouDeviceId", c."imouChannelId" FROM camera_alarms a
+       LEFT JOIN cameras c ON c.id = a."cameraId" AND c.active = true AND c.source = 'imou' ORDER BY a.id`
+    ),
     holidays: normalizeSchedule(schedule?.value).holidays,
   });
 });

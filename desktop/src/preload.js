@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld("madrasahDesktop", {
     setPlan: (plan) => ipcRenderer.invoke("alarms:plan", plan),
     saveSound: (key, bytes) => ipcRenderer.invoke("alarms:sound", key, bytes),
     stop: () => ipcRenderer.invoke("alarms:stop"),
+    say: (request) => ipcRenderer.invoke("alarms:say", request),
   },
   // client/src/lib/peopleRecognition.ts
   people: (what, ...args) => ipcRenderer.invoke("people", what, ...args),

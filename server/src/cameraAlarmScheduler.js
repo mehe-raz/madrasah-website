@@ -68,7 +68,7 @@ async function claim(id, key) {
     [alarm.cameraId]
   );
   // The Windows program rings by itself (desktop/src/alarms.js).
-  if (alarm.playOn === "computer") return { alarm, computerOnly: true };
+  if (alarm.playOn === "computer" || alarm.playOn === "voice") return { alarm, computerOnly: true };
   const own = alarm.sound ? { key: alarm.sound, link: soundLink(alarm.sound) } : null;
   return { alarm, camera, own, account: camera && (await imouAccount().catch(() => null)) };
 }

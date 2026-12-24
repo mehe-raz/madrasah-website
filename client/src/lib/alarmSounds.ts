@@ -10,12 +10,14 @@ export const MAX_SECONDS = 20;
 const RATE = 16000; // server/src/lib/alarmTones.js accepts no other
 
 export interface DesktopAlarms {
-  status: () => Promise<{ on: boolean; rang: Record<string, { at: string; failed: boolean }> } | null>;
+  status: () => Promise<{ on: boolean; rang: Record<string, { at: string; failed: boolean; why?: string }> } | null>;
   setOn: (on: boolean) => Promise<void>;
   /** Returns the sounds that are not on this computer yet. */
   setPlan: (plan: { alarms: CameraAlarm[]; holidays: string[] }) => Promise<string[] | null>;
   saveSound: (key: string, bytes: Uint8Array) => Promise<boolean>;
   stop: () => Promise<void>;
+  /** Now, through the camera's loudspeaker: "" or why not (cameras.talkErrors). From 1.2.5. */
+  say?: (request: { deviceId: string; channel: number; sound: string; seconds: number }) => Promise<string | null>;
 }
 
 /** Undefined in a browser, on a phone and in the Windows program before 1.2.4. */
