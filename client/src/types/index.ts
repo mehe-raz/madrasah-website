@@ -1121,15 +1121,26 @@ export interface CameraAlarm {
   atTime: string;
   days: string;
   seconds: number;
+  /** "" = the siren, a ready sound (lib/alarmSounds.ts), or "s12" = AlarmSound 12 */
+  sound: string;
+  playOn: "camera" | "computer" | "both";
   skipHolidays: boolean;
   pauseFrom: string;
   pauseTo: string;
   active: boolean;
   lastRunKey: string;
   lastError: string;
+  /** It rang, but not with the sound that was asked for. */
+  lastNote: string;
 }
 
-export type CameraAlarmInput = Omit<CameraAlarm, "id" | "days" | "lastRunKey" | "lastError"> & { days: number[] };
+export interface AlarmSound {
+  id: number;
+  name: string;
+  seconds: number;
+}
+
+export type CameraAlarmInput = Omit<CameraAlarm, "id" | "days" | "lastRunKey" | "lastError" | "lastNote"> & { days: number[] };
 
 export interface ImouAccount {
   connected: boolean;

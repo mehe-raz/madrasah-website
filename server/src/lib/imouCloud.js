@@ -219,6 +219,15 @@ async function turn(account, deviceId, channelId, direction) {
   }
 }
 
+async function readProperties(account, deviceId, properties) {
+  return (await call(account, "v2/device.property.get", { deviceId, properties })).properties || {};
+}
+
+const writeProperties = (account, deviceId, properties) => call(account, "v2/device.property.set", { deviceId, properties });
+
+/** A service of the whole device, not of one channel. */
+const invoke = (account, deviceId, serviceId, inputData) => call(account, "v2/device.service.invoke", { deviceId, serviceId, inputData });
+
 async function sirenService(account, deviceId, channelId, service, inputData) {
   try {
     await call(account, "v2/device.service.invoke", {
@@ -248,4 +257,4 @@ async function sirenOn(account, deviceId, channelId, seconds) {
 const sirenOff = (account, deviceId, channelId) => sirenService(account, deviceId, channelId, "stop", {});
 
 module.exports = {
-  takeCalls, sirenOn, sirenOff, sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };
+  takeCalls, readProperties, writeProperties, invoke, sirenOn, sirenOff, sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };

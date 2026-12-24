@@ -13,6 +13,8 @@ const { startEngine, SCHEME_RULES } = require("./people/engine");
 const { createPeopleStore } = require("./people/store");
 const { createRecognition } = require("./people");
 const { createDesk } = require("./people/desk");
+const { createAlarms } = require("./alarms");
+const alarmPlayer = require("./alarmPlayer");
 
 protocol.registerSchemesAsPrivileged([SCHEME_RULES]);
 
@@ -20,6 +22,7 @@ const site = siteFrom(process.argv);
 // Staff open this program; someone still logged in goes straight on to their work.
 const startPage = site + "/login";
 let win = null;
+let alarms = null;
 
 // A second start only brings the first window forward: two at once would share one storage.
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -36,8 +39,8 @@ app.on("window-all-closed", () => app.quit());
 function start() {
   app.setAppUserModelId("com.madrasaherp.desktop");
   const s = session.defaultSession;
-  s.setPermissionRequestHandler((_wc, permission, done, details) => done(mayUse(permission, details.requestingUrl, site)));
-  s.setPermissionCheckHandler((_wc, permission, origin) => mayUse(permission, origin, site));
+  s.setPermissionRequestHandler((_wc, permission, done, details) => done(mayUse(permission, details.requestingUrl, site, details.mediaTypes)));
+  s.setPermissionCheckHandler((_wc, permission, origin, details) => mayUse(permission, origin, site, [details.mediaType]));
 
   const file = path.join(app.getPath("userData"), "unsent-copy.bin");
   const fromSite = (event) => event.senderFrame && isSite(event.senderFrame.url, site);
@@ -46,6 +49,7 @@ function start() {
 
   allowLocalCameras(fromSite);
   allowRecognition(fromSite);
+  allowAlarms(fromSite);
 
   Menu.setApplicationMenu(buildMenu());
   createWindow();
@@ -75,6 +79,24 @@ function allowLocalCameras(fromSite) {
       if (!page.isDestroyed()) page.send("camera:data", id, message);
     });
   });
+}
+
+/** The site's alarms on this computer's loudspeaker. */
+function allowAlarms(fromSite) {
+  alarms = createAlarms({ folder: path.join(app.getPath("userData"), "alarms"), ...alarmPlayer });
+  const forSite = (name, work) => ipcMain.handle(name, (event, ...args) => (fromSite(event) ? work(...args) : null));
+  forSite("alarms:status", () => alarms.status());
+  forSite("alarms:on", (on) => alarms.setOn(on));
+  forSite("alarms:plan", (plan) => (Array.isArray(plan?.alarms) && Array.isArray(plan.holidays) ? alarms.setPlan(plan) : null));
+  forSite("alarms:sound", (key, bytes) => typeof key === "string" && bytes instanceof Uint8Array && alarms.saveSound(key, bytes));
+  forSite("alarms:stop", () => alarms.stop());
+  setInterval(() => {
+    try {
+      alarms.check();
+    } catch (err) {
+      console.error("[alarm]", err.message);
+    }
+  }, 1000);
 }
 
 /** Recognising people (a trial, docs/PEOPLE_RECOGNITION.md). */
@@ -151,6 +173,7 @@ function buildMenu() {
       label: "ফাইল",
       submenu: [
         { label: "স্টাফ লগইন", click: () => void win?.loadURL(startPage).catch(() => {}) },
+        { label: "অ্যালার্ম থামান", click: () => alarms?.stop() },
         { label: "প্রিন্ট", accelerator: "Ctrl+P", click: () => contents()?.print() },
         { type: "separator" },
         { label: "বন্ধ করুন", accelerator: "Alt+F4", click: () => app.quit() },

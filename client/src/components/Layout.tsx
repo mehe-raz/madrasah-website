@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useAppSettings } from "../context/AppSettingsContext";
+import { useDesktopAlarms } from "../hooks/useDesktopAlarms";
 import { useMadrasaBranding } from "../hooks/useMadrasaBranding";
+import { canAccess } from "../lib/permissions";
 import { AdminPushSetup } from "./AdminPushSetup";
 import { OfflineStatusBar } from "./OfflineStatusBar";
 import { Sidebar } from "./Sidebar";
@@ -14,6 +16,7 @@ export function Layout() {
   const { user, logout } = useAuth();
   const { settings } = useAppSettings();
   useMadrasaBranding();
+  useDesktopAlarms(!!user && canAccess(user.role, "cameras"));
   const navigate = useNavigate();
   const location = useLocation();
 

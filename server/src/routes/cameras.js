@@ -18,6 +18,9 @@
 //     POST   /:id/siren            — sound or stop an Imou camera's siren
 //   Siren alarms (rung by cameraAlarmScheduler.js):
 //     GET, POST /alarms · PUT, DELETE /alarms/:id
+//     GET    /alarm-plan           — alarms + holidays, for the Windows program
+//     GET, POST /alarm-sounds · DELETE /alarm-sounds/:id · GET /alarm-sounds/:key/file
+//     GET    /:id/own-sound        — can this camera play sounds of our own
 //   Imou account (cameras straight from the Imou cloud, docs/CAMERA_GUIDE.md):
 //     GET    /imou                 — is an account connected (never the secret)
 //     PUT    /imou                 — check App ID + App Secret, then save
@@ -49,11 +52,15 @@ const {
   cameraTurnSchema,
   cameraSirenSchema,
   cameraAlarmSchema,
+  alarmSoundSchema,
   imouAccountSchema,
 } = require("../lib/cameraSchemas");
 const { STREAM_TOKEN_TTL, signStreamToken, mediaLink } = require("../lib/cameraStreamAuth");
 const { imouAccount, sealSecret, openSecret } = require("../lib/imouAccount");
 const { ring, stop } = require("../lib/cameraAlarms");
+const { canPlay, soundLink, upload } = require("../lib/cameraSounds");
+const { MAX_SOUNDS, lengthOf, soundFile } = require("../lib/alarmTones");
+const { normalizeSchedule } = require("../lib/gateRules");
 const { refresh: refreshAlarms } = require("../cameraAlarmScheduler");
 const imou = require("../lib/imouCloud");
 const { readUsage } = require("../lib/imouUsage");
@@ -176,13 +183,69 @@ const imouCamera = (id) =>
     [Number(id)]
   );
 
-const alarmDetails = (a) => ({ atTime: a.atTime, days: a.days, seconds: a.seconds, active: a.active });
+const alarmDetails = (a) => ({ atTime: a.atTime, days: a.days, seconds: a.seconds, sound: a.sound, playOn: a.playOn, active: a.active });
+
+/** Sends an alarm's sound to the camera beforehand, so that it rings on time. */
+async function sendAhead(alarm) {
+  if (!alarm.sound || alarm.playOn === "computer" || !alarm.active) return;
+  const camera = await imouCamera(alarm.cameraId);
+  const account = camera && (await imouAccount().catch(() => null));
+  if (!account) return;
+  const own = { key: alarm.sound, link: soundLink(alarm.sound) };
+  // Not waited for: the camera needs some seconds to fetch it.
+  void canPlay(account, camera.imouDeviceId)
+    .then((can) => can && upload(account, camera.imouDeviceId, own))
+    .catch((e) => console.error("[camera-alarm] sound not sent ahead:", e.message));
+}
+
+router.get("/alarm-plan", async (_req, res) => {
+  const schedule = await db.get("SELECT value FROM settings WHERE key = 'gateSchedule'");
+  res.json({
+    alarms: await db.all("SELECT * FROM camera_alarms ORDER BY id"),
+    holidays: normalizeSchedule(schedule?.value).holidays,
+  });
+});
+
+router.get("/alarm-sounds", async (_req, res) => {
+  res.json(await db.all("SELECT id, name, seconds FROM alarm_sounds ORDER BY id"));
+});
+
+router.get("/alarm-sounds/:key/file", async (req, res) => {
+  const { key } = req.params;
+  const file = /^(siren|bell|chime|beep|s[1-9]\d{0,8})$/.test(key) ? await soundFile(key) : null;
+  if (!file) return res.status(404).json({ error: "আওয়াজটা পাওয়া যায়নি" });
+  res.type("audio/wav").set("Cache-Control", "private, max-age=86400").send(file);
+});
+
+router.post("/alarm-sounds", validate(alarmSoundSchema), async (req, res) => {
+  const bytes = Buffer.from(req.body.data, "base64");
+  const seconds = lengthOf(bytes);
+  if (!seconds) return res.status(400).json({ error: "আওয়াজটা পড়া যায়নি, বা ২০ সেকেন্ডের বেশি" });
+  const row = await db.get(
+    `INSERT INTO alarm_sounds (name, data, seconds, "createdAt")
+     SELECT $1, $2, $3, $4 WHERE (SELECT count(*) FROM alarm_sounds) < $5 RETURNING id, name, seconds`,
+    [req.body.name, bytes.toString("base64"), Math.ceil(seconds), new Date().toISOString(), MAX_SOUNDS]
+  );
+  if (!row) return res.status(409).json({ error: `সর্বোচ্চ ${MAX_SOUNDS}টা আওয়াজ রাখা যায়। আগে একটা মুছুন` });
+  await recordAudit({ action: "alarm_sound.created", actor: req.user, entityType: "alarm_sound", entityId: row.id, label: `অ্যালার্মের আওয়াজ যোগ: ${row.name}`, details: { seconds: row.seconds } });
+  res.status(201).json(row);
+});
+
+router.delete("/alarm-sounds/:id", async (req, res) => {
+  const id = Number(req.params.id) || 0;
+  const user = await db.get("SELECT \"atTime\" FROM camera_alarms WHERE sound = $1 LIMIT 1", [`s${id}`]);
+  if (user) return res.status(409).json({ error: `${user.atTime}-এর অ্যালার্মে এই আওয়াজ দেওয়া আছে। আগে সেটা বদলান` });
+  const row = await db.get("DELETE FROM alarm_sounds WHERE id = $1 RETURNING id, name", [id]);
+  if (!row) return res.status(404).json({ error: "আওয়াজটা পাওয়া যায়নি" });
+  await recordAudit({ action: "alarm_sound.deleted", actor: req.user, entityType: "alarm_sound", entityId: id, label: `অ্যালার্মের আওয়াজ মোছা: ${row.name}`, details: {} });
+  res.json({ ok: true });
+});
 
 router.get("/alarms", async (_req, res) => {
   res.json(await db.all('SELECT * FROM camera_alarms ORDER BY "atTime", id'));
 });
 
-const ALARM_FIELDS = ["cameraId", "name", "atTime", "days", "seconds", "skipHolidays", "pauseFrom", "pauseTo", "active"];
+const ALARM_FIELDS = ["cameraId", "name", "atTime", "days", "seconds", "sound", "playOn", "skipHolidays", "pauseFrom", "pauseTo", "active"];
 
 router.post("/alarms", validate(cameraAlarmSchema), async (req, res) => {
   if (!(await imouCamera(req.body.cameraId))) return res.status(400).json({ error: "Imou ক্যামেরা বেছে নিন" });
@@ -192,6 +255,7 @@ router.post("/alarms", validate(cameraAlarmSchema), async (req, res) => {
     [...ALARM_FIELDS.map((f) => req.body[f]), new Date().toISOString()]
   );
   await refreshAlarms();
+  await sendAhead(row);
   await recordAudit({
     action: "camera_alarm.created",
     actor: req.user,
@@ -211,6 +275,7 @@ router.put("/alarms/:id", validate(cameraAlarmSchema), async (req, res) => {
   );
   if (!row) return res.status(404).json({ error: "অ্যালার্ম পাওয়া যায়নি" });
   await refreshAlarms();
+  await sendAhead(row);
   await recordAudit({
     action: "camera_alarm.updated",
     actor: req.user,
@@ -242,16 +307,23 @@ router.post("/:id/siren", validate(cameraSirenSchema), withImou(async (req, res)
   if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
   const account = await imouAccount();
   const where = [account, camera.imouDeviceId, camera.imouChannelId || "0"];
-  await (req.body.on ? ring(...where, req.body.seconds) : stop(...where));
+  const { sound } = req.body;
+  const note = await (req.body.on ? ring(...where, req.body.seconds, sound ? { key: sound, link: soundLink(sound) } : null) : stop(...where));
   await recordAudit({
     action: req.body.on ? "camera_siren.on" : "camera_siren.off",
     actor: req.user,
     entityType: "camera",
     entityId: camera.id,
     label: `সাইরেন ${req.body.on ? "বাজানো" : "থামানো"} হয়েছে: ${camera.name}`,
-    details: req.body.on ? { seconds: req.body.seconds } : {},
+    details: req.body.on ? { seconds: req.body.seconds, sound } : {},
   });
-  res.json({ ok: true });
+  res.json({ ok: true, note: note || "" });
+}));
+
+router.get("/:id/own-sound", withImou(async (req, res) => {
+  const camera = await imouCamera(req.params.id);
+  if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
+  res.json({ can: await canPlay(await imouAccount(), camera.imouDeviceId) });
 }));
 
 // ── Camera Bridge routes ──────────────────────────────────────────────────────

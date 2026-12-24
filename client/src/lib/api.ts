@@ -80,6 +80,7 @@ import type {
   CameraBridgeCreateResponse,
   CameraBridgeRegenResponse,
   Camera,
+  AlarmSound,
   CameraAlarm,
   CameraAlarmInput,
   CameraDirection,
@@ -1656,8 +1657,8 @@ export const api = {
     appToken: (id: number) => request<{ token: string }>(`/cameras/${id}/app-token`),
 
     // Siren: by hand, and the timetable.
-    siren: (id: number, body: { on: boolean; seconds?: number }) =>
-      request<{ ok: boolean }>(`/cameras/${id}/siren`, { method: "POST", body: JSON.stringify(body) }),
+    siren: (id: number, body: { on: boolean; seconds?: number; sound?: string }) =>
+      request<{ ok: boolean; note: string }>(`/cameras/${id}/siren`, { method: "POST", body: JSON.stringify(body) }),
     listAlarms: () => request<CameraAlarm[]>("/cameras/alarms"),
     saveAlarm: (id: number | null, body: CameraAlarmInput) =>
       request<CameraAlarm>(id ? `/cameras/alarms/${id}` : "/cameras/alarms", {
@@ -1665,6 +1666,18 @@ export const api = {
         body: JSON.stringify(body),
       }),
     deleteAlarm: (id: number) => request<{ ok: boolean }>(`/cameras/alarms/${id}`, { method: "DELETE" }),
+    alarmPlan: () => request<{ alarms: CameraAlarm[]; holidays: string[] }>("/cameras/alarm-plan"),
+    listAlarmSounds: () => request<AlarmSound[]>("/cameras/alarm-sounds"),
+    addAlarmSound: (body: { name: string; data: string }) =>
+      request<AlarmSound>("/cameras/alarm-sounds", { method: "POST", body: JSON.stringify(body) }),
+    deleteAlarmSound: (id: number) => request<{ ok: boolean }>(`/cameras/alarm-sounds/${id}`, { method: "DELETE" }),
+    alarmSoundFile: async (key: string) => {
+      const res = await fetch(`${API}/cameras/alarm-sounds/${key}/file`, { credentials: "include" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.arrayBuffer();
+    },
+    /** Can this camera play sounds other than its siren? */
+    ownSound: (id: number) => request<{ can: boolean }>(`/cameras/${id}/own-sound`),
 
     // Phase 8 — event timeline + acknowledge.
     listEvents: (params?: { cameraId?: number; unacknowledgedOnly?: boolean; limit?: number }) => {

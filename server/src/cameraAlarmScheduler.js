@@ -8,6 +8,7 @@ const { imouAccount } = require("./lib/imouAccount");
 const { normalizeSchedule } = require("./lib/gateRules");
 const { bdDate } = require("./lib/bdTime");
 const { dueKey, ring } = require("./lib/cameraAlarms");
+const { soundLink } = require("./lib/cameraSounds");
 const { addUsage } = require("./lib/imouUsage");
 
 const CHECK_MS = 5000;
@@ -66,16 +67,21 @@ async function claim(id, key) {
     `SELECT "imouDeviceId", "imouChannelId" FROM cameras WHERE id = $1 AND active = true AND source = 'imou'`,
     [alarm.cameraId]
   );
-  return { alarm, camera, account: camera && (await imouAccount().catch(() => null)) };
+  // The Windows program rings by itself (desktop/src/alarms.js).
+  if (alarm.playOn === "computer") return { alarm, computerOnly: true };
+  const own = alarm.sound ? { key: alarm.sound, link: soundLink(alarm.sound) } : null;
+  return { alarm, camera, own, account: camera && (await imouAccount().catch(() => null)) };
 }
 
 async function fire(code, id, key) {
   const job = await inInstitution(code, () => claim(id, key));
   if (!job) return;
+  if (job.computerOnly) return inInstitution(code, refresh);
+  let note = "";
   let result = "ক্যামেরা বা Imou অ্যাকাউন্ট চালু নেই";
   for (let n = 1; job.account && n <= TRIES; n++) {
     try {
-      await ring(job.account, job.camera.imouDeviceId, job.camera.imouChannelId || "0", job.alarm.seconds);
+      note = await ring(job.account, job.camera.imouDeviceId, job.camera.imouChannelId || "0", job.alarm.seconds, job.own);
       result = "";
       break;
     } catch (e) {
@@ -85,7 +91,7 @@ async function fire(code, id, key) {
   }
   if (result) console.error(`[camera-alarm] ${code || "main"} #${id} did not ring:`, result);
   await inInstitution(code, async () => {
-    await db.run('UPDATE camera_alarms SET "lastError" = $2 WHERE id = $1', [id, result]);
+    await db.run('UPDATE camera_alarms SET "lastError" = $2, "lastNote" = $3 WHERE id = $1', [id, result, note]);
     await addUsage(); // the requests just made
     await refresh();
   });

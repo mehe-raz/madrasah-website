@@ -6,6 +6,8 @@ const imou = require("../imouCloud.js");
 const { dueKey, ring, stop } = require("../cameraAlarms.js");
 const { mustRun } = require("../idle.js");
 const { cameraAlarmSchema } = require("../cameraSchemas.js");
+const sounds = require("../cameraSounds.js");
+const { TONES, lengthOf, soundFile, wav } = require("../alarmTones.js");
 
 // 2026-12-24 is a Thursday (4). 02:00 UTC = 08:00 in Bangladesh.
 const eight = Date.parse("2026-12-24T02:00:00Z");
@@ -37,7 +39,7 @@ describe("camera alarm time", () => {
   it("checks what the form sends", () => {
     const body = { cameraId: 2, atTime: "08:00", days: [5, 0, 5], seconds: 10 };
     expect(cameraAlarmSchema.parse(body)).toMatchObject({ days: "0,5", active: true, skipHolidays: false, pauseFrom: "" });
-    for (const bad of [{ atTime: "24:00" }, { days: [7] }, { seconds: 301 }, { pauseTo: "2026-12-24" }, { pauseFrom: "2026-12-24", pauseTo: "2026-12-01" }]) {
+    for (const bad of [{ atTime: "24:00" }, { days: [7] }, { seconds: 301 }, { sound: "s0" }, { sound: "../x" }, { playOn: "phone" }, { pauseTo: "2026-12-24" }, { pauseFrom: "2026-12-24", pauseTo: "2026-12-01" }]) {
       expect(cameraAlarmSchema.safeParse({ ...body, ...bad }).success).toBe(false);
     }
   });
@@ -91,6 +93,73 @@ describe("siren", () => {
     await ring(account, "SN", "0", 10);
     answer = () => "DV2003";
     await expect(ring(account, "SN", "0", 10)).rejects.toThrow("সাইরেন বাজানো যায় না");
+  });
+});
+
+describe("another sound than the siren", () => {
+  const account = { appId: "a", appSecret: "s", region: "fk" };
+  const bell = { key: "bell", link: "https://school.example/bell.wav" };
+  let camera; // what the pretend camera holds and was told
+  beforeEach(() => {
+    vi.useFakeTimers();
+    imou._tokens.clear();
+    sounds._forget();
+    const siren = { name: "Siren", type: "0", index: 1, state: "0", url: "", ringMode: "0", ringSet: 1, relateType: "0" };
+    camera = { can: true, takes: true, list: [siren], heard: [], added: 0 };
+    vi.stubGlobal("fetch", async (url, init) => {
+      const { params } = JSON.parse(init.body);
+      const say = (data, code = "0") => ({ json: async () => ({ result: { code, data } }) });
+      if (url.endsWith("/accessToken")) return say({ accessToken: "At", expireTime: 259000 });
+      if (url.endsWith("device.property.get")) {
+        if (!camera.can) return say({}, "DV2003");
+        return say({ properties: params.properties[0].endsWith("maxCount") ? { "audio.ring.maxCount": { defaultCnt: 1, customCnt: 2 } } : { "audio.ring.alarmConfig": camera.list } });
+      }
+      if (url.endsWith("device.property.set")) camera.list = params.properties["audio.ring.alarmConfig"];
+      else if (params.serviceId === "audio.ring.add") {
+        camera.added++;
+        const { index, name, url: from } = params.inputData;
+        camera.list = [...camera.list, { ...siren, name, index: index + 5000, url: from, ringMode: "1", ringSet: 0, state: camera.takes ? "0" : "1" }];
+      } else if (params.serviceId === "audio.ring.delete") {
+        camera.list = camera.list.filter((e) => !e.name.startsWith(`erp-${params.inputData.index}-`));
+      } else if (params.serviceId === "detection.siren.start") camera.heard.push(camera.list.find((e) => e.ringSet === 1)?.name);
+      return say({});
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const ringNow = async (own, seconds = 5) => {
+    const rung = ring(account, "SN", "0", seconds, own);
+    await vi.advanceTimersByTimeAsync(20_000);
+    return rung;
+  };
+
+  it("sends it once, rings it, and goes back to the siren", async () => {
+    expect(await ringNow(bell)).toBe("");
+    expect(await ringNow(bell)).toBe("");
+    expect(await ringNow(null)).toBe("");
+    expect(camera.heard).toEqual(["erp-200-bell", "erp-200-bell", "Siren"]);
+    expect(camera.added).toBe(1);
+  });
+  it("makes room when the camera is full", async () => {
+    for (const key of ["bell", "chime", "s4"]) await ringNow({ ...bell, key });
+    expect(camera.list).toHaveLength(3);
+    expect(camera.heard).toEqual(["erp-200-bell", "erp-201-chime", "erp-202-s4"]);
+  });
+  it("rings the siren and says why when the camera cannot, or does not take it", async () => {
+    camera.takes = false;
+    expect(await ringNow(bell)).toContain("নিতে পারেনি");
+    sounds._forget();
+    camera.can = false;
+    expect(await ringNow(bell)).toContain("অন্য আওয়াজ বাজাতে পারে না");
+    expect(camera.heard).toEqual(["Siren", "Siren"]);
+  });
+  it("has its ready sounds, and takes only recordings of the right kind", async () => {
+    for (const key of Object.keys(TONES)) expect(lengthOf(await soundFile(key))).toBeGreaterThan(1);
+    expect(lengthOf(wav(new Array(21 * 16000).fill(0)))).toBe(null);
+    expect(lengthOf(wav(new Array(16000).fill(0), 8000))).toBe(null);
+    expect(lengthOf(Buffer.from("<html>".repeat(20)))).toBe(null);
   });
 });
 

@@ -17,6 +17,14 @@ contextBridge.exposeInMainWorld("madrasahDesktop", {
       return () => ipcRenderer.removeListener("camera:data", forward);
     },
   },
+  // client/src/lib/alarmSounds.ts
+  alarms: {
+    status: () => ipcRenderer.invoke("alarms:status"),
+    setOn: (on) => ipcRenderer.invoke("alarms:on", on),
+    setPlan: (plan) => ipcRenderer.invoke("alarms:plan", plan),
+    saveSound: (key, bytes) => ipcRenderer.invoke("alarms:sound", key, bytes),
+    stop: () => ipcRenderer.invoke("alarms:stop"),
+  },
   // client/src/lib/peopleRecognition.ts
   people: (what, ...args) => ipcRenderer.invoke("people", what, ...args),
 });

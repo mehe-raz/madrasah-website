@@ -4,6 +4,7 @@
  * does not exist and nothing here does anything.
  */
 import type { OutboxEntry } from "./offlineDb";
+import type { DesktopAlarms } from "./alarmSounds";
 import type { DesktopCamera } from "./localCamera";
 import type { PeopleBridge } from "./peopleRecognition";
 
@@ -12,6 +13,7 @@ interface DesktopBridge {
   readUnsent: () => Promise<string | null>;
   camera?: DesktopCamera;
   people?: PeopleBridge;
+  alarms?: DesktopAlarms;
 }
 
 declare global {

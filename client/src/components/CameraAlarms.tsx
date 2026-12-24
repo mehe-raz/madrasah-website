@@ -1,14 +1,17 @@
 // Siren of the Imou cameras: sound it now, or at set times like an alarm clock
 // (docs/CAMERA_GUIDE.md). The server rings it (cameraAlarmScheduler.js), so this
-// page or the phone does not have to stay open.
+// page or the phone does not have to stay open. The Windows program can ring too
+// (desktop/src/alarms.js), with any sound.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { READY_SOUNDS, desktopAlarms, syncDesktopAlarms } from "../lib/alarmSounds";
 import { C } from "../theme/colors";
 import { useLanguage } from "../context/AppSettingsContext";
+import { AlarmSounds } from "./AlarmSounds";
 import { Badge } from "./Badge";
 import { Button, Card, Field, Input, Select } from "./ui";
-import type { Camera, CameraAlarm, CameraAlarmInput } from "../types";
+import type { AlarmSound, Camera, CameraAlarm, CameraAlarmInput } from "../types";
 
 const WEEK = [6, 0, 1, 2, 3, 4, 5]; // Saturday first; 0 = Sunday
 const NEW_ALARM = {
@@ -16,6 +19,8 @@ const NEW_ALARM = {
   atTime: "08:00",
   days: [] as number[],
   seconds: 10,
+  sound: "",
+  playOn: "camera" as const,
   skipHolidays: false,
   pauseFrom: "",
   pauseTo: "",
@@ -23,8 +28,8 @@ const NEW_ALARM = {
 };
 
 const dayList = (days: string) => (days ? days.split(",").map(Number) : []);
-const toInput = ({ cameraId, name, atTime, days, seconds, skipHolidays, pauseFrom, pauseTo, active }: CameraAlarm): CameraAlarmInput => ({
-  cameraId, name, atTime, days: dayList(days), seconds, skipHolidays, pauseFrom, pauseTo, active,
+const toInput = ({ cameraId, name, atTime, days, seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active }: CameraAlarm): CameraAlarmInput => ({
+  cameraId, name, atTime, days: dayList(days), seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active,
 });
 
 export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
@@ -35,16 +40,56 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
   const [alarms, setAlarms] = useState<CameraAlarm[]>([]);
   const [form, setForm] = useState<CameraAlarmInput>({ ...NEW_ALARM, cameraId: cameras[0].id });
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [sounds, setSounds] = useState<AlarmSound[]>([]);
+  const [can, setCan] = useState<Record<number, boolean>>({}); // camera -> takes other sounds than its siren
+  const [here, setHere] = useState<Awaited<ReturnType<NonNullable<ReturnType<typeof desktopAlarms>>["status"]>>>(null);
+  const player = useRef<HTMLAudioElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
 
   const load = () => api.cameras.listAlarms().then(setAlarms);
+  const loadSounds = () => api.cameras.listAlarmSounds().then(setSounds);
+  const loadHere = () => Promise.resolve(desktopAlarms()?.status()).then((status) => setHere(status ?? null));
+  /** After a change here: this computer's copy too. */
+  const pass = async () => {
+    await syncDesktopAlarms();
+    await loadHere();
+  };
 
   useEffect(() => {
-    load().catch((err) => setError(err instanceof Error ? err.message : c.alarmLoadFailed));
+    Promise.all([load(), loadSounds(), loadHere()]).catch((err) => setError(err instanceof Error ? err.message : c.alarmLoadFailed));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the page opens
   }, []);
+
+  useEffect(() => () => player.current?.pause(), []);
+
+  const onCamera = form.playOn !== "computer";
+  const onComputer = form.playOn !== "camera";
+  const askCamera = onCamera && !!form.sound && can[form.cameraId] === undefined;
+  useEffect(() => {
+    if (!askCamera) return;
+    const id = form.cameraId;
+    // No answer (the camera is off): nothing is shown, and it is asked again when ringing.
+    api.cameras.ownSound(id).then((r) => setCan((all) => ({ ...all, [id]: r.can })), () => {});
+  }, [askCamera, form.cameraId]);
+
+  const soundName = (key: string) =>
+    key === "" ? c.soundSiren : key.startsWith("s") ? (sounds.find((s) => `s${s.id}` === key)?.name ?? c.soundGone) : c.readySounds[key as (typeof READY_SOUNDS)[number]];
+
+  /** On this device, whatever it is. */
+  const listen = async (key: string) => {
+    player.current?.pause();
+    try {
+      const url = URL.createObjectURL(new Blob([await api.cameras.alarmSoundFile(key || "siren")], { type: "audio/wav" }));
+      const audio = new Audio(url);
+      audio.onended = audio.onpause = () => URL.revokeObjectURL(url);
+      player.current = audio;
+      await audio.play();
+    } catch {
+      setError(c.soundUnreadable);
+    }
+  };
 
   const act = async (work: () => Promise<unknown>, done = "") => {
     setBusy(true);
@@ -68,23 +113,38 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
 
   const soundNow = () => {
     if (!window.confirm(c.sirenConfirm)) return;
-    void act(
-      () => api.cameras.siren(form.cameraId, { on: true, seconds: form.seconds }),
-      c.sirenStarted.replace("{n}", String(form.seconds))
-    );
+    void act(async () => {
+      const { note: why } = await api.cameras.siren(form.cameraId, { on: true, seconds: form.seconds, sound: form.sound });
+      if (why) setError(`${c.soundSirenInstead}: ${why}`);
+    }, c.sirenStarted.replace("{n}", String(form.seconds)));
   };
+
+  const stopAll = () => {
+    player.current?.pause();
+    void desktopAlarms()?.stop();
+    void act(() => api.cameras.siren(form.cameraId, { on: false }), c.sirenStopped);
+  };
+
+  const ringHere = (on: boolean) =>
+    act(async () => {
+      await desktopAlarms()?.setOn(on);
+      await pass();
+    });
 
   const save = () =>
     act(async () => {
       await api.cameras.saveAlarm(editingId, form);
+      if (onComputer) await desktopAlarms()?.setOn(true);
       reset();
       await load();
+      await pass();
     });
 
   const toggle = (a: CameraAlarm) =>
     act(async () => {
       await api.cameras.saveAlarm(a.id, { ...toInput(a), active: !a.active });
       await load();
+      await pass();
     });
 
   const remove = (a: CameraAlarm) => {
@@ -93,6 +153,7 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
       await api.cameras.deleteAlarm(a.id);
       if (editingId === a.id) reset();
       await load();
+      await pass();
     });
   };
 
@@ -107,11 +168,33 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
     <>
       <h3 className="section-heading mt-18">{c.alarmTitle}</h3>
       <p className="page-subtitle">{c.alarmHint}</p>
+      {here && (
+        <label className="events-filter-toggle">
+          <input type="checkbox" checked={here.on} disabled={busy} onChange={(e) => ringHere(e.target.checked)} />
+          <span>{c.alarmHere}</span>
+        </label>
+      )}
 
       <Card>
         <h3 className="page-header__title">{editingId ? c.alarmEdit : c.alarmNew}</h3>
         <div className="form-grid">
-          {cameras.length > 1 && (
+          <Field label={c.soundWhich}>
+            <Select value={form.sound} onChange={(e) => change({ sound: e.target.value })}>
+              {["", ...READY_SOUNDS, ...sounds.map((s) => `s${s.id}`)].map((key) => (
+                <option key={key} value={key}>
+                  {soundName(key)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={c.soundWhere}>
+            <Select value={form.playOn} onChange={(e) => change({ playOn: e.target.value as CameraAlarmInput["playOn"] })}>
+              <option value="camera">{c.onCamera}</option>
+              <option value="computer">{c.onComputer}</option>
+              <option value="both">{c.onBoth}</option>
+            </Select>
+          </Field>
+          {onCamera && cameras.length > 1 && (
             <Field label={c.cameraSectionTitle}>
               <Select value={form.cameraId} onChange={(e) => change({ cameraId: Number(e.target.value) })}>
                 {cameras.map((cam) => (
@@ -150,6 +233,10 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
           )}
         </div>
 
+        {onCamera && form.sound && can[form.cameraId] === false && <div className="alert alert--amber">{c.soundCameraCannot}</div>}
+        {onCamera && form.sound && can[form.cameraId] && <p className="page-subtitle">{c.soundCameraCan}</p>}
+        {onComputer && <p className="page-subtitle">{here ? c.onComputerHint : c.onComputerElsewhere}</p>}
+
         <p className="ds-label mt-18">{c.alarmDays}</p>
         <div className="camera-alarm__days">
           <Button
@@ -178,21 +265,33 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
           <span>{c.alarmSkipHolidays}</span>
         </label>
 
-        <div className="class-post__actions">
+        <div className="camera-alarm__days">
           <Button variant="sky" solid disabled={busy || !form.atTime} onClick={save}>
             {c.alarmSave}
           </Button>
           {editingId && <Button onClick={reset}>{c.alarmCancel}</Button>}
-          <Button variant="amber" disabled={busy} onClick={soundNow}>
-            {c.sirenNow}
-          </Button>
-          <Button variant="rose" onClick={() => act(() => api.cameras.siren(form.cameraId, { on: false }), c.sirenStopped)}>
+          <Button onClick={() => listen(form.sound)}>{c.soundListen}</Button>
+          {onCamera && (
+            <Button variant="amber" disabled={busy} onClick={soundNow}>
+              {c.sirenNow}
+            </Button>
+          )}
+          <Button variant="rose" onClick={stopAll}>
             {c.sirenStop}
           </Button>
         </div>
         {error && <div className="alert alert--rose" role="alert">{error}</div>}
         {note && <p className="page-subtitle" role="status">{note}</p>}
       </Card>
+
+      <AlarmSounds
+        sounds={sounds}
+        onListen={listen}
+        onChange={async (added) => {
+          await loadSounds();
+          if (added) change({ sound: added });
+        }}
+      />
 
       <Card>
         {alarms.length === 0 && <p className="page-subtitle">{c.alarmNone}</p>}
@@ -206,10 +305,25 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
               {a.atTime} {a.name}
             </div>
             <div className="class-post__meta">
-              {cameras.find((cam) => cam.id === a.cameraId)?.name} · {a.seconds}s
+              {soundName(a.sound)} ·{" "}
+              {[
+                a.playOn !== "computer" && cameras.find((cam) => cam.id === a.cameraId)?.name,
+                a.playOn !== "camera" && c.onComputer,
+              ].filter(Boolean).join(" + ")}{" "}
+              · {a.seconds}s
               {a.pauseFrom && ` · ${c.alarmPaused}: ${a.pauseFrom}${a.pauseTo ? ` – ${a.pauseTo}` : ""}`}
             </div>
-            {a.lastRunKey && !a.lastError && (
+            {a.playOn !== "camera" && here?.rang[a.id] && (
+              <div className="class-post__meta">
+                {here.rang[a.id].failed ? c.alarmHereFailed : c.alarmHereLast}: {here.rang[a.id].at}
+              </div>
+            )}
+            {a.playOn !== "computer" && a.lastNote && !a.lastError && (
+              <div className="alert alert--amber">
+                {c.soundSirenInstead}: {a.lastNote}
+              </div>
+            )}
+            {a.playOn !== "computer" && a.lastRunKey && !a.lastError && (
               <div className="class-post__meta">
                 {c.alarmLast}: {a.lastRunKey}
               </div>

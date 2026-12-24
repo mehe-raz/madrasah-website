@@ -45,6 +45,9 @@ function popupAction(url, site) {
 
 /** Device permissions for the site only; nobody else ever gets any. */
 const PERMISSIONS = ["persistent-storage", "notifications", "geolocation", "fullscreen", "clipboard-sanitized-write"];
-const mayUse = (permission, url, site) => isSite(url, site) && PERMISSIONS.includes(permission);
+/** The microphone, to record an alarm; never the computer's camera. */
+const onlySound = (mediaTypes) => Boolean(mediaTypes?.length) && mediaTypes.every((t) => t === "audio");
+const mayUse = (permission, url, site, mediaTypes) =>
+  isSite(url, site) && (PERMISSIONS.includes(permission) || (permission === "media" && onlySound(mediaTypes)));
 
 module.exports = { SITE, siteFrom, isSite, mayNavigate, popupAction, mayUse };

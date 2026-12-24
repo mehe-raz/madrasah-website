@@ -125,7 +125,10 @@ const imouAccountSchema = z.object({
 const cameraTurnSchema = z.object({ direction: z.enum(["left", "right", "up", "down"]) });
 
 const SIREN_SECONDS = z.number().int().min(3, "কমপক্ষে ৩ সেকেন্ড").max(300, "সর্বোচ্চ ৩০০ সেকেন্ড");
-const cameraSirenSchema = z.object({ on: z.boolean(), seconds: SIREN_SECONDS.optional().default(10) });
+// "" = the siren, a ready tone, or "s12" = the institution's own (lib/alarmTones.js)
+const SOUND = z.string().regex(/^(|bell|chime|beep|s[1-9]\d{0,8})$/).optional().default("");
+const cameraSirenSchema = z.object({ on: z.boolean(), seconds: SIREN_SECONDS.optional().default(10), sound: SOUND });
+const alarmSoundSchema = z.object({ name: z.string().trim().min(1, "একটা নাম দিন").max(40), data: z.string().min(60).max(900_000) });
 
 const DATE_OR_EMPTY = z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]);
 const cameraAlarmSchema = z
@@ -136,6 +139,8 @@ const cameraAlarmSchema = z
     // Weekdays, 0 = Sunday. None = once, at the next such time.
     days: z.array(z.number().int().min(0).max(6)).max(7).transform((d) => [...new Set(d)].sort().join(",")),
     seconds: SIREN_SECONDS,
+    sound: SOUND,
+    playOn: z.enum(["camera", "computer", "both"]).optional().default("camera"),
     skipHolidays: z.boolean().optional().default(false),
     pauseFrom: DATE_OR_EMPTY.optional().default(""),
     pauseTo: DATE_OR_EMPTY.optional().default(""),
@@ -196,6 +201,7 @@ module.exports = {
   cameraTurnSchema,
   cameraSirenSchema,
   cameraAlarmSchema,
+  alarmSoundSchema,
   imouAccountSchema,
   cameraEventSchema,
   CAMERA_EVENT_TYPES,

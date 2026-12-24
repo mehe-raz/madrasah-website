@@ -201,6 +201,7 @@ const BACKUP_TABLES = [
   "camera_bridges",
   "cameras",
   "camera_alarms",
+  "alarm_sounds",
   "gate_access",
   "leave_passes",
 ];
