@@ -211,7 +211,7 @@ function savedPass(): HostPass | null {
   }
 }
 
-/** When the program starts; the pass is from an earlier visit of the camera page. */
+/** When the program starts; the pass is from an earlier login. */
 export function startHost(): void {
   const camera = desktopCamera();
   const pass = savedPass();
@@ -222,11 +222,11 @@ export function startHost(): void {
   running = serveCameras(camera, pass, "computer", show);
 }
 
-/** On the camera page: a fresh pass, with the cameras there are now. */
-export async function renewHost(cameras: string[]): Promise<void> {
+/** Whenever somebody who may see the cameras is logged in: a fresh pass. `cameras`: those there are now, when known. */
+export async function renewHost(cameras?: string[]): Promise<void> {
   if (!desktopCamera() || !isHostOn()) return;
   const old = savedPass();
-  const same = old && old.cameras.length === cameras.length && cameras.every((id) => old.cameras.includes(id));
+  const same = old && (!cameras || (old.cameras.length === cameras.length && cameras.every((id) => old.cameras.includes(id))));
   if (same && Date.now() - (old.at ?? 0) < RENEW_MS && hostState?.problem !== "EXPIRED") return;
   const pass = await api.cameras.ownToken();
   localStorage.setItem(TOKEN_KEY, JSON.stringify({ token: pass.token, cameras: pass.cameras, at: Date.now() }));

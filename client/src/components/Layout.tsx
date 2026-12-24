@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { useAppSettings } from "../context/AppSettingsContext";
 import { useDesktopAlarms } from "../hooks/useDesktopAlarms";
 import { useMadrasaBranding } from "../hooks/useMadrasaBranding";
+import { renewHost } from "../lib/cameraHost";
 import { canAccess } from "../lib/permissions";
 import { AdminPushSetup } from "./AdminPushSetup";
 import { OfflineStatusBar } from "./OfflineStatusBar";
@@ -16,7 +17,11 @@ export function Layout() {
   const { user, logout } = useAuth();
   const { settings } = useAppSettings();
   useMadrasaBranding();
-  useDesktopAlarms(!!user && canAccess(user.role, "cameras"));
+  const seesCameras = !!user && canAccess(user.role, "cameras");
+  useDesktopAlarms(seesCameras);
+  useEffect(() => {
+    if (seesCameras) renewHost().catch(() => {}); // tried again at the next start
+  }, [seesCameras]);
   const navigate = useNavigate();
   const location = useLocation();
 
