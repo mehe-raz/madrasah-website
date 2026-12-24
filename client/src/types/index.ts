@@ -1025,6 +1025,34 @@ export interface NearbyMachines {
   serverHost: string | null;
 }
 
+/** Machines tried before buying: server/src/lib/machineTests.js. */
+export type MachineTestGrade = "BEST" | "HTTP" | "DIRECT" | "CHECK" | "NONE";
+type MachineAnswer = "yes" | "no" | "unknown";
+
+export interface MachineTest {
+  id: number;
+  serial: string;
+  model: string;
+  shop: string;
+  price: number | null;
+  note: string;
+  createdAt: string;
+  grade: MachineTestGrade;
+  facts: {
+    connected?: boolean;
+    live?: boolean;
+    clockOk?: boolean;
+    internet?: MachineAnswer;
+    ip?: MachineAnswer;
+    url?: MachineAnswer;
+    finger?: MachineAnswer;
+    door?: MachineAnswer;
+    mostPeople?: number;
+    mostFingers?: number;
+    mostPunches?: number;
+  };
+}
+
 export interface MachineRecent {
   lastSeenAt: string | null;
   connection: DeviceConnection;

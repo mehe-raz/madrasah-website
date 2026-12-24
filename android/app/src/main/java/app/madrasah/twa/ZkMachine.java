@@ -227,12 +227,13 @@ final class ZkMachine implements Closeable {
                 2000 + day / 31 / 12, day / 31 % 12 + 1, day % 31 + 1, t / 3600 % 24, t / 60 % 60, t % 60);
     }
 
-    /** { people, fingerprints, saved punches }, or null. */
+    /** { people, fingerprints, saved punches } and, when it says so, the most it can hold of each; or null. */
     int[] counts() throws IOException {
         Packet answer = ask(COUNTS, new byte[0]);
         if (answer.command != OK || answer.data.length < 36) return null;
         ByteBuffer data = little(answer.data);
-        return new int[] {data.getInt(16), data.getInt(24), data.getInt(32)};
+        if (answer.data.length < 68) return new int[] {data.getInt(16), data.getInt(24), data.getInt(32)};
+        return new int[] {data.getInt(16), data.getInt(24), data.getInt(32), data.getInt(60), data.getInt(56), data.getInt(64)};
     }
 
     /** False: the machine refused (many have no lock). */

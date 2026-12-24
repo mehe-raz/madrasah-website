@@ -27,6 +27,11 @@ final class MachineTrial {
         /** Milliseconds since the machine called our site by itself, -1 = never or not known. */
         long siteHeard();
 
+        /** False: the site did not answer just now, so "no call" proves nothing. */
+        default boolean siteSure() {
+            return true;
+        }
+
         /** Milliseconds since it called this phone, -1 = never. */
         long phoneHeard();
 
@@ -59,6 +64,8 @@ final class MachineTrial {
     private final String siteHost;
     private final World world;
     private Map<String, String> own;
+    /** What each way tried came to: "yes", "no" or "unknown". */
+    final Map<Way, String> outcome = new LinkedHashMap<>();
 
     /** kept: from an earlier trial that did not get to its end, or null. */
     MachineTrial(String siteHost, World world, Map<String, String> kept) {
@@ -89,7 +96,9 @@ final class MachineTrial {
             if (wanted.isEmpty()) continue;
             if (!write(wanted, false, false)) continue;
             any = true;
-            if (called(way)) return way == Way.INTERNET ? Result.INTERNET : Result.PHONE;
+            boolean called = called(way);
+            outcome.put(way, called ? "yes" : way != Way.INTERNET || world.siteSure() ? "no" : "unknown");
+            if (called) return way == Way.INTERNET ? Result.INTERNET : Result.PHONE;
         }
         return any ? Result.NONE : Result.NO_SETTING;
     }

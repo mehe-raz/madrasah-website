@@ -8,6 +8,7 @@ import type {
   AttendanceDeviceCreateResponse,
   AttendanceDeviceLatestScanResponse,
   MachineRecent,
+  MachineTest,
   NearbyMachines,
   AttendanceDeviceProtocol,
   AttendanceDeviceSecretResponse,
@@ -1455,6 +1456,11 @@ export const api = {
       request<{ ok: boolean; retried: number }>(`/attendance-devices/${id}/commands/retry`, { method: "POST" }),
     nearby: () => request<NearbyMachines>("/attendance-devices/nearby"),
     appPass: () => request<{ token: string }>("/attendance-devices/app-pass", { method: "POST" }),
+    machineTests: () => request<MachineTest[]>("/attendance-devices/machine-tests"),
+    machineTestsText: () => request<{ text: string }>("/attendance-devices/machine-tests/export"),
+    saveMachineTest: (id: number, body: Pick<MachineTest, "model" | "shop" | "price" | "note">) =>
+      request<{ ok: boolean }>(`/attendance-devices/machine-tests/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    deleteMachineTest: (id: number) => request<{ ok: boolean }>(`/attendance-devices/machine-tests/${id}`, { method: "DELETE" }),
     recent: (id: number) => request<MachineRecent>(`/attendance-devices/${id}/recent`),
     addPunches: (id: number, body: { type?: "fingerprint" | "card"; punches: { identifier: string; punchedAt?: string }[] }) =>
       request<{ saved: number; unknown: number; skipped: number }>(`/attendance-devices/${id}/punches`, { method: "POST", body: JSON.stringify(body) }),

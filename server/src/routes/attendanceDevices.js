@@ -20,6 +20,7 @@ const {
   attendanceDeviceCreateSchema,
   attendanceDeviceUpdateSchema,
   devicePunchesSchema,
+  machineTestNoteSchema,
 } = require("../lib/opsSchemas");
 const { recordAudit } = require("../lib/auditLog");
 const tenantContext = require("../tenantContext");
@@ -31,6 +32,7 @@ const { enqueueDoorUnlock } = require("../lib/deviceCommands");
 const { recordDevicePunch } = require("../lib/devicePunch");
 const { nearby } = require("../lib/deviceContacts");
 const { signMachinePass } = require("../lib/machinePass");
+const machineTests = require("../lib/machineTests");
 const { clientKey } = require("../lib/clientIp");
 const { isRecordedTime } = require("../lib/bdTime");
 
@@ -101,6 +103,38 @@ router.get("/nearby", requirePermission("gate"), (req, res) => {
 
 router.post("/app-pass", requirePermission("gate"), (_req, res) => {
   res.json({ token: signMachinePass() });
+});
+
+// Machines tried so far, the most suitable first.
+router.get("/machine-tests", requirePermission("gate"), async (_req, res) => {
+  res.json(await machineTests.list());
+});
+
+router.get("/machine-tests/export", requirePermission("gate"), async (_req, res) => {
+  res.json({ text: machineTests.exportText(await machineTests.list(", report")) });
+});
+
+router.put("/machine-tests/:id", requirePermission("gate"), validate(machineTestNoteSchema), async (req, res) => {
+  const { model, shop, price, note } = req.body;
+  const row = await db.get(
+    `UPDATE machine_tests SET model = $1, shop = $2, price = $3, note = $4, "updatedAt" = now() WHERE id = $5 RETURNING id`,
+    [model, shop, price, note, Number(req.params.id) || 0]
+  );
+  if (!row) return res.status(404).json({ error: "পরীক্ষাটা খুঁজে পাওয়া যায়নি" });
+  res.json({ ok: true });
+});
+
+router.delete("/machine-tests/:id", requirePermission("gate"), async (req, res) => {
+  const row = await db.get("DELETE FROM machine_tests WHERE id = $1 RETURNING id, model, serial", [Number(req.params.id) || 0]);
+  if (!row) return res.status(404).json({ error: "পরীক্ষাটা খুঁজে পাওয়া যায়নি" });
+  await recordAudit({
+    action: "machineTest.deleted",
+    actor: req.user,
+    entityType: "machine_tests",
+    entityId: row.id,
+    label: `মেশিন পরীক্ষা মুছে ফেলা: ${row.model || row.serial || row.id}`,
+  });
+  res.json({ ok: true });
 });
 
 // What a machine has sent lately: polled while somebody is trying it.

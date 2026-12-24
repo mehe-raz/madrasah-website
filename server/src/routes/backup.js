@@ -166,7 +166,8 @@ const BACKUP_TABLES = [
   //     its own row after the transaction), sync_requests (offline idempotency
   //     cache), device_commands (machine command queue — rebuilt from current
   //     gate state, never replayed), camera_events (high-volume event log),
-  //     imou_account (a secret; the Admin connects it again), imou_usage (a counter).
+  //     imou_account (a secret; the Admin connects it again), imou_usage (a counter),
+  //     machine_tests (notes from before buying a machine).
   // Restoring a parent table already TRUNCATEs these via CASCADE, which is the
   // behaviour we want for them.
   "attendance_devices",

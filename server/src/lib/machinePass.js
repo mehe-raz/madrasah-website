@@ -7,7 +7,7 @@ const tenantContext = require("../tenantContext");
 const PURPOSE = "machine-screen";
 const institution = () => tenantContext.get()?.institution?.code || "";
 
-const signMachinePass = () => jwt.sign({ purpose: PURPOSE, institution: institution() }, JWT_SECRET, { expiresIn: 60 * 60 });
+const signMachinePass = () => jwt.sign({ purpose: PURPOSE, institution: institution() }, JWT_SECRET, { expiresIn: 5 * 60 * 60 }) // several machines, ten minutes each;
 
 function isMachinePass(token) {
   try {

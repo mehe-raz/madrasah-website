@@ -11,6 +11,7 @@ import { Button, Card, Field, Input, Select } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
 import { KioskOptions } from "../components/KioskOptions";
 import { MachineLive } from "../components/MachineLive";
+import { MachineTests } from "../components/MachineTests";
 import { MachineTry } from "../components/MachineTry";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
@@ -371,6 +372,7 @@ export function AttendanceDevices() {
       </div>
 
       {canManage && <MachineTry registered={devices.map((d) => d.deviceId)} onAdd={setDeviceId} />}
+      {canManage && <MachineTests />}
 
       {canManage && (
         <Card className="class-post-form">

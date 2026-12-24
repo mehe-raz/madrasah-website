@@ -131,7 +131,50 @@ const devicePunchesSchema = z.object({
     .max(200),
 });
 
+const answer = z.enum(["yes", "no", "unknown"]).optional();
+const amount = z.number().int().min(0).max(100_000_000).optional();
+// One machine tried in the shop, from the Android app (MachineTests.java).
+const machineTestSchema = z.object({
+  token: z.string().max(2000),
+  testId: z.string().regex(/^[A-Za-z0-9-]{8,40}$/),
+  serial: z.string().regex(/^[A-Za-z0-9_-]{0,32}$/).optional().default(""),
+  model: z.string().trim().max(80).optional().default(""),
+  shop: z.string().trim().max(120).optional().default(""),
+  price: z.number().int().min(0).max(10_000_000).nullish(),
+  note: z.string().trim().max(500).optional().default(""),
+  report: z.string().max(40_000).optional().default(""),
+  facts: z.object({
+    connected: z.boolean().optional(),
+    live: z.boolean().optional(),
+    clockOk: z.boolean().optional(),
+    noServerSetting: z.boolean().optional(),
+    commKey: z.boolean().optional(),
+    firmware: z.string().max(120).optional(),
+    platform: z.string().max(120).optional(),
+    internet: answer,
+    ip: answer,
+    url: answer,
+    finger: answer,
+    door: answer,
+    people: amount,
+    fingers: amount,
+    punches: amount,
+    mostPeople: amount,
+    mostFingers: amount,
+    mostPunches: amount,
+    settings: z.record(z.string().max(40), z.string().max(200)).refine((s) => Object.keys(s).length <= 40).optional(),
+  }),
+});
+const machineTestNoteSchema = z.object({
+  model: z.string().trim().max(80),
+  shop: z.string().trim().max(120),
+  price: z.number().int().min(0).max(10_000_000).nullable(),
+  note: z.string().trim().max(500),
+});
+
 module.exports = {
+  machineTestSchema,
+  machineTestNoteSchema,
   expenseCreateSchema,
   expenseUpdateSchema,
   attendanceSaveSchema,

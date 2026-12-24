@@ -25,7 +25,7 @@ const express = require("express");
 const { clientLimiter } = require("../lib/clientIp");
 const db = require("../db");
 const { validate } = require("../middleware/validate");
-const { devicePunchSchema } = require("../lib/opsSchemas");
+const { devicePunchSchema, machineTestSchema } = require("../lib/opsSchemas");
 // docs/ATTENDANCE_DEVICE_CENTRALIZED_INGESTION_PLAN.md, Phase 2 — the actual
 // punch-recording work (student lookup, attendance_logs/attendance upsert,
 // audit, guardian SMS) now lives in lib/devicePunch.js, shared with the new
@@ -40,6 +40,7 @@ const { isKioskOpen } = require("../lib/kioskWindow");
 
 const { isMachinePass } = require("../lib/machinePass");
 const { lastCall } = require("../lib/deviceContacts");
+const machineTests = require("../lib/machineTests");
 
 const router = express.Router();
 
@@ -127,6 +128,13 @@ router.post("/app-pass", deviceLatestLimiter, (req, res) => {
 router.post("/app-contact", deviceLatestLimiter, (req, res) => {
   if (!isMachinePass(req.body?.token)) return res.status(401).json({});
   res.json({ ago: lastCall(String(req.body.serial || "")) });
+});
+
+// ...and what it found out about a machine, to compare several before buying.
+router.post("/app-test", deviceLatestLimiter, validate(machineTestSchema), async (req, res) => {
+  if (!isMachinePass(req.body.token)) return res.status(401).json({});
+  await machineTests.save(req.body);
+  res.json({ ok: true });
 });
 
 const NOT_FOUND = { error: "ডিভাইস খুঁজে পাওয়া যায়নি" };
