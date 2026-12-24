@@ -91,4 +91,8 @@ Domain Name: বন্ধ
     <string name="machine_back_yes">হ্যাঁ, ফেরান</string>
     <string name="machine_back_done">✓ মেশিন আগের সেটিংয়ে ফিরেছে</string>
     <string name="machine_back_failed">মেশিন আগের সেটিংয়ে ফেরানো যায়নি। মেশিন আবার পাওয়া গেলে জিজ্ঞেস করা হবে।</string>
+    <string name="server_ask">এই ফোনকে ক্যামেরা সার্ভার বানাবেন?\n\nমাদ্রাসার অনুমতি পাওয়া লোকেরা বাইরে থেকে এই ফোন হয়ে ক্যামেরা দেখবেন। ফোনটা মাদ্রাসার Wi-Fi-তে, চার্জে আর এই পাতা খোলা রাখতে হবে।</string>
+    <string name="server_yes">হ্যাঁ, চালু করুন</string>
+    <string name="server_no">না</string>
+    <string name="server_no_internet">ইন্টারনেট নেই। নিজে থেকে আবার চেষ্টা হচ্ছে…</string>
 </resources>

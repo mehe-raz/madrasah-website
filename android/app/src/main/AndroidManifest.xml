@@ -7,6 +7,9 @@
     <!-- একই ওয়াই-ফাইয়ের ক্যামেরা সরাসরি দেখতে -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- ফোন যখন ক্যামেরা সার্ভার (CameraServerActivity): WebRTC নেটওয়ার্ক বদলানো টের পায় -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- Android 11+: অ্যাপ যেন ফোনের Chrome/Custom Tabs খুঁজে পায়। -->
     <queries>
         <intent>
@@ -94,6 +97,21 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="madrasahmachine" android:host="machine" />
+            </intent-filter>
+        </activity>
+
+        <!-- এই ফোনই ক্যামেরা সার্ভার: ক্যামেরা পাতার বোতাম এটা খোলে -->
+        <activity
+            android:name=".CameraServerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="madrasahserver" android:host="server" />
             </intent-filter>
         </activity>
 

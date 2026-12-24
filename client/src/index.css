@@ -286,6 +286,14 @@ img {
   background: #dcfce7; /* C.emeraldL */
 }
 
+.camera-server {
+  display: grid;
+  gap: 14px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 32px 20px;
+}
+
 .camera-feed__route--imou {
   color: #b45309; /* C.amberD */
   background: #fef3c7; /* C.amberL */

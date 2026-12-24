@@ -20,6 +20,7 @@ const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy").then((m) => ({ 
 const ResultLookup = lazy(() => import("./pages/ResultLookup").then((m) => ({ default: m.ResultLookup })));
 const TermsOfService = lazy(() => import("./pages/TermsOfService").then((m) => ({ default: m.TermsOfService })));
 const Kiosk = lazy(() => import("./pages/kiosk/Kiosk").then((m) => ({ default: m.Kiosk })));
+const CameraServer = lazy(() => import("./pages/CameraServer").then((m) => ({ default: m.CameraServer })));
 const Attendance = lazy(() => import("./modules/Attendance").then((m) => ({ default: m.Attendance })));
 const AdmissionsReview = lazy(() => import("./modules/AdmissionsReview").then((m) => ({ default: m.AdmissionsReview })));
 const AttendanceDevices = lazy(() => import("./modules/AttendanceDevices").then((m) => ({ default: m.AttendanceDevices })));
@@ -113,6 +114,8 @@ export default function App() {
                 URL indefinitely, so it must be public like /result above:
                 no staff login, deliberately outside <ProtectedRoute>. */}
             <Route path="/kiosk/:deviceId" element={<Kiosk />} />
+            {/* The Android app's server screen shows this without a login. */}
+            <Route path="/camera-server" element={<CameraServer />} />
             <Route
               path="/guardian/*"
               element={

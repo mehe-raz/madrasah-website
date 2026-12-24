@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CameraFeed } from "../components/CameraFeed";
 import { CameraAlarms } from "../components/CameraAlarms";
+import { OwnCameraServer } from "../components/OwnCameraServer";
 import { ImouUsageBar } from "../components/ImouUsageBar";
 import { SkeletonCardList } from "../components/Skeleton";
 import { Badge } from "../components/Badge";
@@ -929,6 +930,7 @@ export function Cameras() {
       )}
 
       {cameras.some((cam) => cam.source === "imou") && <ImouUsageBar changes={imouUses} />}
+      {sirenCameras.length > 0 && <OwnCameraServer cameras={sirenCameras.map((cam) => cam.imouDeviceId)} />}
       {sirenCameras.length > 0 && <CameraAlarms cameras={sirenCameras} />}
 
       {/* ── Camera management ── */}

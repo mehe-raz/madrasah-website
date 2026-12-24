@@ -141,6 +141,7 @@ app.use(express.json({ limit: "6mb" }));
 // content/settings, not a global one). No-op unless MULTI_TENANT_MODE=true;
 // see middleware/tenantResolve.js.
 app.use("/api/alarm-sound", require("./routes/alarmSound"));
+app.use("/api/camera-host", require("./routes/cameraHost"));
 app.use(tenantResolve);
 
 const authLimiter = clientLimiter({

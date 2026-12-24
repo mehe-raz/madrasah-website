@@ -138,7 +138,7 @@ function createWindow() {
     minHeight: 500,
     show: false,
     backgroundColor: "#f8fafc",
-    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false }, // minimised it still serves the cameras
   });
   win.maximize();
   win.show();

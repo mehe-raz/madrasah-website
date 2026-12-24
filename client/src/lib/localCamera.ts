@@ -15,14 +15,18 @@ export interface LocalPicture {
 
 type LocalMessage = LocalPicture | { ended: true };
 
-export interface DesktopCamera {
+/** Where pictures come from: this network, or the institution's own camera server (lib/ownServer.ts). */
+export interface PictureSource {
+  open: (request: { deviceId: string; channel: string; quality: CameraQuality }) => Promise<{ id: number; codec: string } | { error: string } | null>;
+  close: (id: number) => Promise<void>;
+  onData: (listener: (id: number, message: LocalMessage) => void) => () => void;
+}
+
+export interface DesktopCamera extends PictureSource {
   find: (deviceId: string) => Promise<{ here: boolean; ready: boolean; saved?: boolean } | null>;
   saveCode: (deviceId: string, code: string) => Promise<boolean>;
   /** Uses the saved code once more after the camera refused it. From 1.2.2. */
   retryCode?: (deviceId: string) => Promise<boolean>;
-  open: (request: { deviceId: string; channel: string; quality: CameraQuality }) => Promise<{ id: number; codec: string } | { error: string } | null>;
-  close: (id: number) => Promise<void>;
-  onData: (listener: (id: number, message: LocalMessage) => void) => () => void;
 }
 
 /** Undefined in a browser, on a phone and in the Windows program before 1.1. */
@@ -49,6 +53,13 @@ export const hasAndroidCamera = () => !!androidApp();
 export function openAndroidCamera(camera: { id: number; deviceId: string; channel: string; name: string; quality: CameraQuality; token: string }): void {
   const query = new URLSearchParams({ ...camera, id: String(camera.id) }).toString();
   window.location.href = `intent://camera?${query}#Intent;scheme=madrasahcamera;package=${androidApp()};end`;
+}
+
+/** Opens the screen that makes this phone the camera server (from app 1.4). */
+export function openAndroidServer(token: string, cameras: string[]): void {
+  const query = new URLSearchParams({ token, cameras: cameras.join() }).toString();
+  const older = encodeURIComponent(`${window.location.origin}/cameras?oldserver=1`);
+  window.location.href = `intent://server?${query}#Intent;scheme=madrasahserver;package=${androidApp()};S.browser_fallback_url=${older};end`;
 }
 
 /** The camera the app sent back to be watched through Imou; read once. */

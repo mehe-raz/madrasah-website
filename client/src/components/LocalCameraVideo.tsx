@@ -1,35 +1,38 @@
 // Pictures of a camera on this network, drawn as the Windows program sends them
-// (lib/localCamera.ts). The browser's own decoder (WebCodecs) does the work.
+// (lib/localCamera.ts), or as the institution's own camera server does (lib/ownServer.ts). The browser's own decoder (WebCodecs) does the work.
 
 import { useEffect, useRef } from "react";
-import { desktopCamera } from "../lib/localCamera";
-import type { LocalPicture } from "../lib/localCamera";
+import type { LocalPicture, PictureSource } from "../lib/localCamera";
 import type { CameraQuality } from "../types";
 
 interface Props {
+  /** Must stay the same one while it plays. */
+  from: PictureSource;
   deviceId: string;
   channel: string;
   quality: CameraQuality;
   onPlaying: () => void;
-  /** WRONG_CODE, NO_ANSWER, NO_VIDEO, CLOSED or CANNOT_DECODE */
+  /** WRONG_CODE, NO_ANSWER, NO_VIDEO, CLOSED, CANNOT_DECODE; lib/ownServer.ts has more */
   onFail: (code: string) => void;
 }
 
 // Behind by this many pictures: drop until the next whole one, to stay live.
 const MAX_WAITING = 30;
+// Connected, but no picture comes.
+const PICTURE_MS = 15_000;
 
-export function LocalCameraVideo({ deviceId, channel, quality, onPlaying, onFail }: Props) {
+export function LocalCameraVideo({ from: camera, deviceId, channel, quality, onPlaying, onFail }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const camera = desktopCamera();
     const canvas = canvasRef.current;
-    if (!camera || !canvas) return;
+    if (!canvas) return;
 
     let over = false;
     let id: number | null = null;
     let decoder: VideoDecoder | null = null;
     let playing = false;
+    let patience = 0;
     let needKey = true;
     const early: [number, LocalPicture | { ended: true }][] = [];
 
@@ -41,7 +44,7 @@ export function LocalCameraVideo({ deviceId, channel, quality, onPlaying, onFail
 
     const take = (message: LocalPicture | { ended: true }) => {
       if (over) return;
-      if ("ended" in message) return fail("CLOSED");
+      if ("ended" in message) return fail(playing ? "CLOSED" : "NO_VIDEO");
       if (!decoder || decoder.state !== "configured") return;
       if (decoder.decodeQueueSize > MAX_WAITING) needKey = true;
       if (needKey && !message.key) return;
@@ -90,16 +93,18 @@ export function LocalCameraVideo({ deviceId, channel, quality, onPlaying, onFail
       id = opened.id;
       for (const [from, message] of early) if (from === id) take(message);
       early.length = 0;
+      patience = window.setTimeout(() => !playing && fail("NO_VIDEO"), PICTURE_MS);
     })().catch(() => fail("NO_ANSWER"));
 
     return () => {
       over = true;
+      window.clearTimeout(patience);
       stopListening();
       if (id !== null) void camera.close(id);
       if (decoder && decoder.state !== "closed") decoder.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the callbacks change on every render; only another camera or quality starts again
-  }, [deviceId, channel, quality]);
+  }, [camera, deviceId, channel, quality]);
 
   return <canvas ref={canvasRef} className="camera-feed__video" />;
 }

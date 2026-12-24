@@ -11,7 +11,8 @@ const QUIET_EVERY_MS = 6 * 60 * 60 * 1000;
 let lastUse = Date.now();
 
 function noteUse(req, _res, next) {
-  if (req.path !== "/api/health") lastUse = Date.now();
+  // A device that serves the cameras asks all day whether anybody wants to watch.
+  if (req.path !== "/api/health" && !req.path.startsWith("/api/camera-host/")) lastUse = Date.now();
   next();
 }
 

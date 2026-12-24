@@ -16,6 +16,11 @@
 //     POST   /:id/turn             — move an Imou camera one step
 //     GET    /:id/app-token        — the same, for the Android app's camera screen
 //     POST   /:id/siren            — sound or stop an Imou camera's siren
+//   The institution's own device as the camera server (lib/cameraHosts.js):
+//     GET    /own                  — which devices serve now
+//     POST   /own/token            — makes the asking device one of them
+//     POST   /:id/own/ready        — can one of them show this camera
+//     POST   /:id/own              — a viewer's offer; the device's answer
 //   Siren alarms (rung by cameraAlarmScheduler.js):
 //     GET, POST /alarms · PUT, DELETE /alarms/:id
 //     GET    /alarm-plan           — alarms + holidays, for the Windows program
@@ -52,6 +57,7 @@ const {
   cameraCreateSchema,
   cameraUpdateSchema,
   cameraTurnSchema,
+  cameraOwnSchema,
   cameraSirenSchema,
   cameraSaySchema,
   cameraAlarmSchema,
@@ -66,6 +72,7 @@ const { MAX_SOUNDS, lengthOf, soundFile } = require("../lib/alarmTones");
 const { normalizeSchedule } = require("../lib/gateRules");
 const { refresh: refreshAlarms } = require("../cameraAlarmScheduler");
 const imou = require("../lib/imouCloud");
+const cameraHosts = require("../lib/cameraHosts");
 const { speak, hush } = require("../lib/imouTalk");
 const { readUsage } = require("../lib/imouUsage");
 
@@ -620,6 +627,33 @@ router.patch("/:id", validate(cameraUpdateSchema), async (req, res) => {
     details: { fields: Object.keys(req.body) },
   });
   res.json(row);
+});
+
+router.get("/own", (_req, res) => {
+  res.json({ servers: cameraHosts.serversOf(cameraHosts.institutionCode()) });
+});
+
+router.post("/own/token", async (_req, res) => {
+  const cameras = await db.all(`SELECT "imouDeviceId" AS id FROM cameras WHERE active = true AND source = 'imou' ORDER BY id LIMIT 50`);
+  const ids = [...new Set(cameras.map((c) => c.id).filter(Boolean))];
+  res.json({ token: cameraHosts.signHostToken(ids), cameras: ids, days: cameraHosts.TOKEN_DAYS });
+});
+
+const ownCamera = (id) =>
+  db.get(`SELECT "imouDeviceId" AS camera, "imouChannelId" AS channel FROM cameras WHERE id = $1 AND active = true AND source = 'imou'`, [Number(id) || 0]);
+
+router.post("/:id/own/ready", async (req, res) => {
+  const camera = await ownCamera(req.params.id);
+  if (!camera || !cameraHosts.canServe(cameraHosts.institutionCode(), camera.camera)) return res.json({ ready: false });
+  res.json({ ready: true, ice: await cameraHosts.iceServers() });
+});
+
+router.post("/:id/own", validate(cameraOwnSchema), async (req, res) => {
+  const camera = await ownCamera(req.params.id);
+  if (!camera) return res.json({ error: "NO_HOST" });
+  const { offer, quality } = req.body;
+  const request = { ...camera, channel: camera.channel || "0", quality, offer, ice: await cameraHosts.iceServers() };
+  res.json(await cameraHosts.ask(cameraHosts.institutionCode(), request));
 });
 
 // GET /:id/stream-url — docs/CCTV_INTEGRATION_PLAN.md Phase 4.

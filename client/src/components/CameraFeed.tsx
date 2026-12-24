@@ -5,9 +5,11 @@
 // The link comes from GET /cameras/:id/stream-url and is short-lived; the
 // camera's real address never reaches this page.
 // In the Windows program and the Android app a camera on the same network is
-// watched directly instead (lib/localCamera.ts), and Imou only when it is not.
+// watched directly instead (lib/localCamera.ts). From elsewhere it comes through
+// the institution's own computer or phone (lib/ownServer.ts), and only when that
+// is not possible through Imou.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 // hls.js ভারী — শুধু ক্যামেরা স্ট্রিম চালুর সময় dynamic import (ধাপ ৪), পেজ লোডে নয়।
 import type Hls from "hls.js";
 import { api } from "../lib/api";
@@ -16,6 +18,8 @@ import { useLanguage } from "../context/AppSettingsContext";
 import { Button, Field, PasswordInput } from "./ui";
 import { LocalCameraVideo } from "./LocalCameraVideo";
 import { desktopCamera, hasAndroidCamera, openAndroidCamera } from "../lib/localCamera";
+import { canWatchOwn, ownServerCamera } from "../lib/ownServer";
+import { hostLook } from "../lib/cameraHost";
 import { Icons } from "../lib/icons";
 import type { CameraDirection, CameraQuality, CameraSource } from "../types";
 
@@ -40,6 +44,9 @@ const USE_EVERY_MS = 20_000;
 const APP_TOKEN_MS = 3 * 60_000;
 
 // "searching": is it on this network? "code": it is, but its Safety Code is not known yet.
+/** This network, the institution's own camera server, or the internet (Imou, or a bridge's video). */
+type Route = "direct" | "own" | "internet";
+
 type FeedState = "idle" | "searching" | "code" | "loading" | "playing" | "ended" | "error";
 
 export function CameraFeed({ cameraId, name, location, active, source, imouDeviceId, imouChannelId, playNow, whyImou = "", onImouUse }: CameraFeedProps) {
@@ -47,7 +54,9 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
   const c = t.cameras;
   const videoRef = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<FeedState>(playNow ? "loading" : "idle");
-  const [local, setLocal] = useState(false);
+  const [route, setRoute] = useState<Route>(() => (playNow && source === "imou" && canWatchOwn() ? "own" : "internet"));
+  const own = useMemo(() => ownServerCamera(cameraId), [cameraId]);
+  const local = route !== "internet";
   const [why, setWhy] = useState(whyImou);
   const [code, setCode] = useState("");
   const [savedCode, setSavedCode] = useState(false); // there is one, but the camera refused it
@@ -61,21 +70,22 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
 
   const watching = active && (state === "loading" || state === "playing");
 
-  const play = (direct: boolean, reason = "") => {
+  const play = (next: Route, reason = "") => {
     setWhy(reason);
     attempt.current++;
     setError("");
     setTurnError("");
-    setLocal(direct);
+    setRoute(next);
     setState("loading");
   };
+  const playFromElsewhere = () => play(canWatchOwn() ? "own" : "internet");
   const stop = () => {
     attempt.current++;
     setState("idle");
   };
 
   const start = async () => {
-    if (source !== "imou") return play(false);
+    if (source !== "imou") return play("internet");
     const camera = desktopCamera();
     const mine = ++attempt.current;
     try {
@@ -95,26 +105,28 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
           if (found.saved) setError(c.localWrongCode);
           return setState("code");
         }
-        return found?.here ? play(true) : play(false, "NOT_FOUND");
+        return found?.here ? play("direct") : playFromElsewhere();
       }
     } catch {
       if (mine !== attempt.current) return;
     }
-    play(false);
+    playFromElsewhere();
   };
 
   const saveCode = async () => {
     if (!(await desktopCamera()?.saveCode(imouDeviceId, code.trim()))) return setError(c.localCodeNotSaved);
     setCode("");
-    play(true);
+    play("direct");
   };
   const retryCode = async () => {
     await desktopCamera()?.retryCode?.(imouDeviceId);
-    play(true);
+    play("direct");
   };
 
   const localFailed = (reason: string) => {
-    if (reason === "WRONG_CODE") {
+    // Not on through Imou by itself: that costs data. "Watch again" looks for a device anew.
+    if (route === "own" && reason === "CLOSED") return setState("ended");
+    if (reason === "WRONG_CODE" && route === "direct") {
       setSavedCode(true);
       setError(c.localWrongCode);
       return setState("code");
@@ -122,15 +134,15 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
     // The small picture is often of a kind this computer can show: still free.
     if (reason === "CANNOT_DECODE" && quality === "hd") {
       setQuality("sd");
-      return play(true);
+      return play(route);
     }
-    play(false, reason); // it went away or cannot be shown: through Imou
+    play("internet", reason); // it went away or cannot be shown: through Imou
   };
 
   const changeQuality = (next: CameraQuality) => {
     if (next === quality) return;
     setQuality(next);
-    if (watching || state === "error" || state === "ended") play(local, why);
+    if (watching || state === "error" || state === "ended") play(route, why);
   };
 
   const turn = async (direction: CameraDirection) => {
@@ -170,7 +182,7 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
     };
   }, [throughImou, onImouUse]);
 
-  const whyText = !why ? "" : why === "NOT_FOUND" ? c.whyNotFound : why === "CANNOT_DECODE" ? c.whyCannotDecode : c.whyNoVideo;
+  const whyText = !why ? "" : why === "NOT_FOUND" ? c.whyNotFound : why === "CANNOT_DECODE" ? c.whyCannotDecode : why === "NO_HOST" ? c.whyNoHost : why === "NO_PATH" ? c.whyNoPath : c.whyNoVideo;
 
   const arrows: [CameraDirection, string, typeof Icons.chevronLeft][] = [
     ["left", c.turnLeft, Icons.chevronLeft],
@@ -270,8 +282,8 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
 
       {source === "imou" && (throughImou || (local && state === "playing")) && (
         <div className={`camera-feed__route camera-feed__route--${local ? "direct" : "imou"}`} role="status">
-          <strong>{local ? c.routeDirect : c.routeImou}</strong>
-          <span>{local ? c.routeDirectNote : c.routeImouNote}</span>
+          <strong>{route === "own" ? c.routeOwn : local ? c.routeDirect : c.routeImou}</strong>
+          <span>{route === "own" ? c.routeOwnNote : local ? c.routeDirectNote : c.routeImouNote}</span>
           {!local && whyText && <span>{whyText}</span>}
         </div>
       )}
@@ -290,26 +302,31 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
                 {c.watch}
               </Button>
               {savedCode && desktopCamera()?.retryCode && <Button onClick={retryCode}>{c.localRetryCode}</Button>}
-              <Button onClick={() => play(false)}>{c.localUseImou}</Button>
+              <Button onClick={playFromElsewhere}>{c.localUseImou}</Button>
             </div>
           </div>
         )}
         {active && (state === "idle" || state === "error" || state === "ended") && (
           <div className="camera-feed__overlay">
             {state === "error" && <span className="camera-feed__overlay--error">{error}</span>}
-            {state === "ended" && <span>{c.autoStopped}</span>}
+            {state === "ended" && <span>{route === "own" ? c.ownEnded : c.autoStopped}</span>}
             <Button variant="sky" solid onClick={start}>
               {state === "idle" ? c.watch : c.watchAgain}
             </Button>
           </div>
         )}
-        {active && state === "loading" && <div className="camera-feed__overlay">{throughImou ? c.imouLoading : c.streamLoading}</div>}
+        {active && state === "loading" && <div className="camera-feed__overlay">{throughImou ? c.imouLoading : route === "own" ? c.ownLoading : c.streamLoading}</div>}
         {watching && local && (
           <LocalCameraVideo
+            key={route}
+            from={route === "direct" ? desktopCamera()! : own}
             deviceId={imouDeviceId}
             channel={imouChannelId}
             quality={quality}
-            onPlaying={() => setState("playing")}
+            onPlaying={() => {
+              setState("playing");
+              if (route === "direct") hostLook(); // its code works: others may watch through here too
+            }}
             onFail={localFailed}
           />
         )}

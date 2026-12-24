@@ -1657,6 +1657,12 @@ export const api = {
     // A short-lived signed link to the video, and after how many seconds to stop.
     getStreamUrl: (id: number, quality: CameraQuality) =>
       request<{ streamUrl: string; stopAfter: number }>(`/cameras/${id}/stream-url?quality=${quality}`),
+    // Through the institution's own device (lib/ownServer.ts, lib/cameraHost.ts).
+    ownServers: () => request<{ servers: { name: string; cameras: string[] }[] }>("/cameras/own"),
+    ownToken: () => request<{ token: string; cameras: string[] }>("/cameras/own/token", { method: "POST" }),
+    ownReady: (id: number) => request<{ ready: boolean; ice?: RTCIceServer[] }>(`/cameras/${id}/own/ready`, { method: "POST" }),
+    watchOwn: (id: number, body: { offer: string; quality: CameraQuality }) =>
+      request<{ answer?: string; error?: string }>(`/cameras/${id}/own`, { method: "POST", body: JSON.stringify(body) }),
     turn: (id: number, direction: CameraDirection) =>
       request<{ ok: boolean }>(`/cameras/${id}/turn`, { method: "POST", body: JSON.stringify({ direction }) }),
 

@@ -124,6 +124,14 @@ const imouAccountSchema = z.object({
 
 const cameraTurnSchema = z.object({ direction: z.enum(["left", "right", "up", "down"]) });
 
+// The institution's own camera server (lib/cameraHosts.js)
+const SERIAL = z.string().regex(/^[\w-]{1,64}$/);
+const SDP = z.string().min(10).max(30_000);
+const HOST_TOKEN = z.string().min(20).max(8000);
+const cameraHostWaitSchema = z.object({ token: HOST_TOKEN, host: SERIAL, name: z.string().trim().max(40).default(""), cameras: z.array(SERIAL).max(50) });
+const cameraHostAnswerSchema = z.object({ token: HOST_TOKEN, id: SERIAL, answer: SDP.optional(), error: z.string().regex(/^[A-Z_]{1,20}$/).optional() });
+const cameraOwnSchema = z.object({ offer: SDP, quality: z.enum(["hd", "sd"]) });
+
 const SIREN_SECONDS = z.number().int().min(3, "কমপক্ষে ৩ সেকেন্ড").max(300, "সর্বোচ্চ ৩০০ সেকেন্ড");
 // "" = the siren, a ready tone, or "s12" = the institution's own (lib/alarmTones.js)
 const SOUND = z.string().regex(/^(|bell|chime|beep|s[1-9]\d{0,8})$/).optional().default("");
@@ -209,6 +217,9 @@ module.exports = {
   cameraCreateSchema,
   cameraUpdateSchema,
   cameraTurnSchema,
+  cameraHostWaitSchema,
+  cameraHostAnswerSchema,
+  cameraOwnSchema,
   cameraSirenSchema,
   cameraSaySchema,
   cameraAlarmSchema,
