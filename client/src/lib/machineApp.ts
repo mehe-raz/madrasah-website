@@ -1,6 +1,6 @@
 /**
  * Trying a fingerprint machine with a phone (docs/MACHINE_SHOP_TEST.md). A web
- * page cannot talk to a machine; the Android app (from 1.2) has a screen for it.
+ * page cannot talk to a machine; the Android app (from 1.3) has a screen for it.
  */
 import { androidApp } from "./localCamera";
 

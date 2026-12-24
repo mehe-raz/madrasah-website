@@ -39,11 +39,14 @@ final class ZkMachine implements Closeable {
 
     private static final int UNLOCK = 31;
     private static final int OPTION = 11;
+    private static final int SET_OPTION = 12;
     private static final int COUNTS = 50;
     private static final int TIME = 201;
     private static final int EVENT = 500;
     private static final int CONNECT = 1000;
     private static final int EXIT = 1001;
+    private static final int RESTART = 1004;
+    private static final int USE_OPTIONS = 1014;
     private static final int VERSION = 1100;
     private static final int LOGIN = 1102;
     private static final int OK = 2000;
@@ -76,6 +79,15 @@ final class ZkMachine implements Closeable {
 
     /** Addresses where a machine answers. */
     static Set<String> find(List<String> hosts, int port) throws InterruptedException {
+        return search(hosts, port, true);
+    }
+
+    /** Addresses with this door open, whoever lives there. */
+    static Set<String> knock(List<String> hosts, int port) throws InterruptedException {
+        return search(hosts, port, false);
+    }
+
+    private static Set<String> search(List<String> hosts, int port, boolean older) throws InterruptedException {
         Set<String> found = java.util.Collections.synchronizedSet(new LinkedHashSet<>());
         ExecutorService pool = Executors.newFixedThreadPool(64);
         for (String host : hosts) {
@@ -88,7 +100,7 @@ final class ZkMachine implements Closeable {
                 }
             });
         }
-        askOlder(hosts, port, found);
+        if (older) askOlder(hosts, port, found);
         pool.shutdown();
         pool.awaitTermination(15, TimeUnit.SECONDS);
         return new LinkedHashSet<>(found);
@@ -169,10 +181,35 @@ final class ZkMachine implements Closeable {
 
     /** One of the machine's settings, or "" when it does not have it. */
     String option(String name) throws IOException {
+        String value = setting(name);
+        return value == null ? "" : value;
+    }
+
+    /** Null: this model does not know the setting. */
+    String setting(String name) throws IOException {
         Packet answer = ask(OPTION, (name + "\0").getBytes(StandardCharsets.US_ASCII));
-        if (answer.command != OK) return "";
+        if (answer.command != OK) return null;
         String text = text(answer.data);
         return text.substring(text.indexOf('=') + 1).trim();
+    }
+
+    /** Follow with useSettings(). */
+    boolean set(String name, String value) throws IOException {
+        return ask(SET_OPTION, (name + "=" + value + "\0").getBytes(StandardCharsets.US_ASCII)).command == OK;
+    }
+
+    void useSettings() throws IOException {
+        ask(USE_OPTIONS, new byte[0]);
+    }
+
+    /** The machine is away for a minute; this connection is over. */
+    void restart() throws IOException {
+        try {
+            ask(RESTART, new byte[0]);
+        } catch (IOException e) {
+            // Many are gone before they answer.
+        }
+        shut();
     }
 
     String version() throws IOException {

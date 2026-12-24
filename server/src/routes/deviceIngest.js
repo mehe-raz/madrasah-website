@@ -45,7 +45,7 @@
 
 const express = require("express");
 const { clientLimiter, clientKey } = require("../lib/clientIp");
-const { noteRefused, noteAccepted } = require("../lib/deviceContacts");
+const { noteRefused, noteAccepted, noteCall } = require("../lib/deviceContacts");
 const pg = require("../pg");
 const db = require("../db");
 const tenantContext = require("../tenantContext");
@@ -74,6 +74,12 @@ const deviceIngestLimiter = clientLimiter({
   handler: (req, res) => res.status(429).type("text/plain").send("BUSY"),
 });
 router.use(deviceIngestLimiter);
+
+// The Android app adds via=phone to what it passes on (MachineRelay.java).
+router.use((req, _res, next) => {
+  if (req.query.via !== "phone") noteCall(extractDeviceId(req));
+  next();
+});
 
 // Schema names only ever come from registryDb.codeToSchemaName() at
 // provisioning time, but this is still double-checked before being

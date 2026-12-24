@@ -27,18 +27,16 @@
     <string name="machine_step_network">১. ফোন ও মেশিন একই নেটওয়ার্কে আনুন</string>
     <string name="machine_network_how">Wi-Fi মেশিন হলে ফোনের হটস্পট চালু করে মেশিনের Wi-Fi মেনু থেকে সেটাতে যুক্ত করুন। শুধু তারের মেশিন হলে দোকানের রাউটারে তার লাগান, ফোন ওই রাউটারের Wi-Fi-তে নিন। মেশিনের নেটওয়ার্ক মেনুতে DHCP চালু রাখুন।</string>
     <string name="machine_open_settings">ফোনের নেটওয়ার্ক সেটিং</string>
-    <string name="machine_way_direct">২. সরাসরি মেশিনে যুক্ত হোন</string>
-    <string name="machine_direct_how">মেশিনে সার্ভারের ঠিকানা বসাতে হয় না। মেশিন নিজে খুঁজে নেবে।</string>
-    <string name="machine_search">মেশিন খুঁজুন</string>
+    <string name="machine_way_direct">২. বাকিটা ফোন নিজে করবে</string>
     <string name="machine_host_hint">না পেলে মেশিনের IP লিখুন</string>
     <string name="machine_connect">যুক্ত করুন</string>
-    <string name="machine_searching">খোঁজা হচ্ছে, ১৫ সেকেন্ড পর্যন্ত লাগে…</string>
-    <string name="machine_none">মেশিন পাওয়া যায়নি। একই নেটওয়ার্কে আছে কি না দেখুন, মেশিনের মেনুতে IP দেখে নিচে লিখুন। তাও না হলে ৩ নম্বর পথ ধরুন।</string>
+    <string name="machine_searching">মেশিন খোঁজা হচ্ছে…</string>
+    <string name="machine_none">এখনো মেশিন পাওয়া যায়নি, খোঁজা চলছে। মেশিন এই ফোনের হটস্পটে বা একই Wi-Fi-তে এলেই নিজে ধরবে।</string>
     <string name="machine_many">কয়েকটা মেশিন পাওয়া গেছে, একটা বাছুন</string>
     <string name="machine_no_network">ফোন কোনো Wi-Fi-তে নেই, হটস্পটও চালু নেই</string>
     <string name="machine_connecting">যুক্ত হচ্ছে…</string>
     <string name="machine_connected">✓ মেশিনে যুক্ত হয়েছে</string>
-    <string name="machine_lost">মেশিনের সঙ্গে সংযোগ হয়নি বা কেটে গেছে। আবার যুক্ত করুন, না হলে ৩ নম্বর পথ ধরুন।</string>
+    <string name="machine_lost">মেশিনের সঙ্গে সংযোগ হয়নি বা কেটে গেছে।</string>
     <string name="machine_serial">সিরিয়াল: %1$s</string>
     <string name="machine_model">মডেল: %1$s</string>
     <string name="machine_counts">মানুষ %1$d, আঙুল %2$d, জমা হাজিরা %3$d</string>
@@ -50,7 +48,6 @@
     <string name="machine_door">লক খুলে দেখুন (৩ সেকেন্ড)</string>
     <string name="machine_door_ok">মেশিন লক খোলার কথা মেনেছে</string>
     <string name="machine_door_no">মেশিন লক খুলতে দেয়নি (সব মডেলে লক থাকে না)</string>
-    <string name="machine_way_cloud">৩. মেশিন নিজে পাঠাবে (Cloud / ADMS)</string>
     <string name="machine_relay_how">মেশিনের Comm. → Cloud Server / ADMS মেনুতে বসান:
 
 Server Address: %1$s
@@ -68,4 +65,30 @@ Domain Name: বন্ধ
     <string name="machine_not_sent">সফটওয়্যারে পাঠানো যায়নি, ইন্টারনেট দেখুন</string>
     <string name="machine_add">এই মেশিন সফটওয়্যারে যোগ করুন</string>
     <string name="machine_share">পুরো রিপোর্ট পাঠান</string>
+    <string name="machine_manual">না পেলে নিজে হাতে</string>
+    <string name="machine_other">অন্য কোম্পানির যন্ত্র দেখা যাচ্ছে: %1$s। এগুলো এই সফটওয়্যারে চলে না।</string>
+    <string name="machine_trial">অনলাইনে চলে কি না দেখুন</string>
+    <string name="machine_trial_ask">মেশিনে যুক্ত হয়েছে। এবার দেখব মেশিন ফোন ছাড়াই নিজে হাজিরা পাঠাতে পারে কি না।\n\nএজন্য মেশিনের সার্ভারের ঠিকানা কিছুক্ষণের জন্য বদলাবে আর মেশিন কয়েকবার রিস্টার্ট হতে পারে (২ থেকে ৮ মিনিট)। শেষে আগের মতো করে দেওয়া হবে। দোকানদারকে বলে নিন।</string>
+    <string name="machine_trial_yes">হ্যাঁ, দেখুন</string>
+    <string name="machine_trial_no">এখন না</string>
+    <string name="machine_later">পরে</string>
+    <string name="machine_trial_start">মেশিনের এখনকার সেটিং তুলে রাখা হচ্ছে…</string>
+    <string name="machine_trial_stop">থামান, আগের মতো করুন</string>
+    <string name="machine_trying_internet">চেষ্টা ১: মেশিন সরাসরি ইন্টারনেটে (HTTPS)…</string>
+    <string name="machine_trying_phone">চেষ্টা ২: পুরোনো মডেলের নিয়মে, ফোন হয়ে (HTTP)…</string>
+    <string name="machine_restarting">মেশিন রিস্টার্ট হচ্ছে, ২ মিনিট পর্যন্ত লাগতে পারে। পাতাটা খোলা রাখুন।</string>
+    <string name="machine_best">★ সবচেয়ে ভালো: মেশিন সরাসরি ইন্টারনেটে চলে (HTTPS)। মাদ্রাসায় কম্পিউটার বা ফোন লাগবে না।</string>
+    <string name="machine_http">চলে, তবে শুধু পুরোনো নিয়মে (HTTP)। মাদ্রাসায় একটা কম্পিউটার সব সময় চালু রাখতে হবে। HTTPS আছে এমন মডেল পেলে সেটা নিন।</string>
+    <string name="machine_only_direct">ফোন মেশিনে যুক্ত হয়, কিন্তু মেশিন নিজে পাঠাতে পারেনি। মেশিনে ইন্টারনেট না থাকলেও এমন হয়। কেনার আগে রিপোর্টটা পাঠিয়ে জেনে নিন।</string>
+    <string name="machine_no_setting">ফোন মেশিনে যুক্ত হয়, কিন্তু সার্ভারের ঠিকানা ফোন থেকে বসানো যায় না। মেশিনে Cloud Server / ADMS মেনু থাকলে নিচের ঠিকানা হাতে বসান। মেনু না থাকলে এই মডেল না নেওয়াই ভালো।</string>
+    <string name="machine_trial_cut">মাঝপথে মেশিনের সংযোগ কেটে গেছে, ফল পাওয়া যায়নি। মেশিন আর ফোন একই নেটওয়ার্কে রাখুন।</string>
+    <string name="machine_trial_no_internet">ফোন সার্ভারে পৌঁছাতে পারছে না, তাই ফল বোঝা যায়নি। মোবাইল ডাটা দেখে আবার চেষ্টা করুন।</string>
+    <string name="machine_keep_ask">মেশিনটা কার? দোকানের হলে আগের সেটিং ফিরিয়ে দেব। কিনে নিয়ে থাকলে এভাবেই রেখে দিন, মেশিন নিজেই সফটওয়্যারে পাঠাবে।</string>
+    <string name="machine_keep_shop">দোকানের, আগের মতো করুন</string>
+    <string name="machine_keep_ours">আমাদের, এভাবেই থাক</string>
+    <string name="machine_putting_back">মেশিন আগের মতো করা হচ্ছে, পাতাটা খোলা রাখুন…</string>
+    <string name="machine_back_ask">এই মেশিনে আগের পরীক্ষার সেটিং রয়ে গেছে। আগের মতো করে দেব?</string>
+    <string name="machine_back_yes">হ্যাঁ, ফেরান</string>
+    <string name="machine_back_done">✓ মেশিন আগের সেটিংয়ে ফিরেছে</string>
+    <string name="machine_back_failed">মেশিন আগের সেটিংয়ে ফেরানো যায়নি। মেশিন আবার পাওয়া গেলে জিজ্ঞেস করা হবে।</string>
 </resources>

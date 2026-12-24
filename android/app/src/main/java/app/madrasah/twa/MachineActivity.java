@@ -28,20 +28,31 @@ import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * Tries a fingerprint machine with only this phone, for example in the shop
- * (docs/MACHINE_SHOP_TEST.md): straight to the machine (ZkMachine), and as its
- * "Cloud Server" (MachineRelay). Opened from the site's devices page
+ * (docs/MACHINE_SHOP_TEST.md), and by itself: it looks for a machine until there is
+ * one, connects (ZkMachine), and after one yes tries how that machine can send
+ * without a phone (MachineTrial, MachineRelay). Opened from the site's devices page
  * (client/src/lib/machineApp.ts). Any page can open a "madrasahmachine:" link and
  * this screen can open a door, so it first asks our own site about the pass.
  */
@@ -63,6 +74,15 @@ public class MachineActivity extends Activity {
     /** Which connection is the wanted one; an older one ends by itself. */
     private volatile int turn;
     private volatile boolean leaving;
+    private volatile boolean stopTrial;
+    /** A machine talks to one of our connections at a time. */
+    private final Semaphore wire = new Semaphore(1);
+    /** When a machine called this phone. */
+    private final Map<String, Long> calls = new ConcurrentHashMap<>();
+    /** Asked about already, or tried. */
+    private final Set<String> asked = ConcurrentHashMap.newKeySet();
+    private int searches;
+    private int losses;
     private MachineRelay relay;
     private String token;
     private String site;
@@ -78,6 +98,11 @@ public class MachineActivity extends Activity {
     private TextView relayState;
     private Button addButton;
     private TextView log;
+    private TextView verdict;
+    private Button stopButton;
+    private Button trialButton;
+    private LinearLayout manual;
+    private AlertDialog question;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -142,31 +167,57 @@ public class MachineActivity extends Activity {
 
     // ---- way 1: straight to the machine ---------------------------------------------
 
+    /** Goes on until a machine is there: it may join the hotspot only later. */
     private void search() {
+        int mine = ++turn;
+        searches = 0;
         found.removeAllViews();
+        machineButtons.setVisibility(View.GONE);
         say(R.string.machine_searching, GREY);
         work.execute(() -> {
-            List<String> hosts = CameraFinder.neighbours();
-            Set<String> machines;
             try {
-                machines = ZkMachine.find(hosts, ZkMachine.PORT);
-            } catch (InterruptedException e) {
-                return;
-            }
-            note("search: " + hosts.size() + " addresses, found " + machines);
-            onScreen(() -> {
-                if (hosts.isEmpty()) {
-                    say(R.string.machine_no_network, RED);
-                } else if (machines.isEmpty()) {
-                    say(R.string.machine_none, RED);
-                } else if (machines.size() == 1) {
-                    connect(machines.iterator().next(), 0);
-                } else {
-                    say(R.string.machine_many, GREEN);
-                    for (String host : machines) found.addView(button(host, v -> connect(host, 0)));
+                while (turn == mine && !leaving) {
+                    List<String> hosts = CameraFinder.neighbours();
+                    Set<String> machines = hosts.isEmpty() ? java.util.Collections.emptySet() : ZkMachine.find(hosts, ZkMachine.PORT);
+                    note("search: " + hosts.size() + " addresses, found " + machines);
+                    if (!machines.isEmpty()) {
+                        onScreen(() -> choose(mine, machines));
+                        return;
+                    }
+                    int count = hosts.isEmpty() ? 0 : ++searches;
+                    String others = count == 2 ? otherMakers(hosts) : "";
+                    onScreen(() -> {
+                        if (turn != mine) return;
+                        showAddress();
+                        say(hosts.isEmpty() ? R.string.machine_no_network : R.string.machine_none, RED);
+                        if (!others.isEmpty()) line(getString(R.string.machine_other, others), RED);
+                        if (count == 2) manual.setVisibility(View.VISIBLE);
+                    });
+                    Thread.sleep(3000);
                 }
-            });
+            } catch (InterruptedException e) {
+                // Closing.
+            }
         });
+    }
+
+    private void choose(int mine, Set<String> machines) {
+        if (turn != mine) return;
+        if (machines.size() == 1) {
+            connect(machines.iterator().next(), 0);
+            return;
+        }
+        say(R.string.machine_many, GREEN);
+        for (String host : machines) found.addView(button(host, v -> connect(host, 0)));
+    }
+
+    /** Machines that will never answer our questions, so that nobody waits for them. */
+    private String otherMakers(List<String> hosts) throws InterruptedException {
+        List<String> seen = new java.util.ArrayList<>();
+        for (String host : ZkMachine.knock(hosts, 8000)) seen.add("Hikvision (" + host + ")");
+        for (String host : ZkMachine.knock(hosts, 37777)) seen.add("Dahua (" + host + ")");
+        note("other makers: " + seen);
+        return TextUtils.join(", ", seen);
     }
 
     private void connect(String host, int key) {
@@ -177,6 +228,7 @@ public class MachineActivity extends Activity {
         machineButtons.setVisibility(View.GONE);
         say(R.string.machine_connecting, GREY);
         work.execute(() -> {
+            wire.acquireUninterruptibly();
             try (ZkMachine machine = ZkMachine.connect(host, ZkMachine.PORT, key)) {
                 String number = machine.option("~SerialNumber");
                 String about = about(machine, number);
@@ -185,8 +237,12 @@ public class MachineActivity extends Activity {
                 onScreen(() -> {
                     if (turn != mine) return;
                     say(about, GREEN);
+                    losses = 0;
                     known(number);
                     machineButtons.setVisibility(View.VISIBLE);
+                    trialButton.setOnClickListener(v -> askTrial(host, key, number));
+                    if (kept(number) != null) askPutBack(host, key, number);
+                    else if (asked.add(number)) askTrial(host, key, number);
                 });
                 while (turn == mine && !leaving) {
                     Job job = jobs.poll();
@@ -202,7 +258,16 @@ public class MachineActivity extends Activity {
                     if (turn != mine) return;
                     machineButtons.setVisibility(View.GONE);
                     say(R.string.machine_lost, RED);
+                    if (++losses >= 3) {
+                        manual.setVisibility(View.VISIBLE);
+                        return;
+                    }
+                    screen.postDelayed(() -> {
+                        if (turn == mine && !isDestroyed()) search();
+                    }, 3000);
                 });
+            } finally {
+                wire.release();
             }
         });
     }
@@ -268,6 +333,264 @@ public class MachineActivity extends Activity {
                 .show();
     }
 
+    // ---- how it can send by itself -----------------------------------------------------
+
+    private void askTrial(String host, int key, String number) {
+        if (!number.matches(SERIAL)) return;
+        ask(R.string.machine_trial_ask, R.string.machine_trial_yes, () -> trial(host, key, number, false), R.string.machine_trial_no, null);
+    }
+
+    private void askPutBack(String host, int key, String number) {
+        ask(R.string.machine_back_ask, R.string.machine_back_yes, () -> trial(host, key, number, true), R.string.machine_later, null);
+    }
+
+    private void ask(int what, int yes, Runnable onYes, int no, Runnable onNo) {
+        if (question != null) question.dismiss();
+        question = new AlertDialog.Builder(this)
+                .setMessage(what)
+                .setCancelable(false)
+                .setPositiveButton(yes, (d, w) -> onYes.run())
+                .setNegativeButton(no, (d, w) -> {
+                    if (onNo != null) onNo.run();
+                })
+                .show();
+    }
+
+    private void trial(String host, int key, String number, boolean onlyBack) {
+        ++turn; // ends the live connection
+        jobs.clear();
+        stopTrial = false;
+        asked.add(number);
+        machineButtons.setVisibility(View.GONE);
+        verdict.setText("");
+        stopButton.setVisibility(onlyBack ? View.GONE : View.VISIBLE);
+        say(onlyBack ? R.string.machine_putting_back : R.string.machine_trial_start, GREY);
+        Outside world = new Outside(host, key, number);
+        MachineTrial trial = new MachineTrial(Uri.parse(site).getHost(), world, kept(number));
+        work.execute(() -> {
+            MachineTrial.Result result = null;
+            boolean stopped = false;
+            wire.acquireUninterruptibly();
+            try {
+                if (!onlyBack) result = trial.run();
+            } catch (MachineTrial.Stopped e) {
+                stopped = true;
+            } catch (IOException | RuntimeException e) {
+                note("trial: " + e);
+            } finally {
+                wire.release();
+            }
+            note("trial result: " + result);
+            if (result == MachineTrial.Result.INTERNET && !leaving) {
+                onScreen(() -> {
+                    stopButton.setVisibility(View.GONE);
+                    judge(R.string.machine_best, GREEN);
+                    say(R.string.machine_connected, GREEN);
+                    ask(R.string.machine_keep_ask, R.string.machine_keep_shop, () -> putBack(trial, world), R.string.machine_keep_ours, () -> {
+                        trial.use();
+                        search();
+                    });
+                });
+                return;
+            }
+            MachineTrial.Result answer = result;
+            boolean cut = !stopped && !onlyBack && result == null;
+            onScreen(() -> {
+                stopButton.setVisibility(View.GONE);
+                if (cut) judge(R.string.machine_trial_cut, RED);
+                else if (answer != null && !world.siteAnswered) judge(R.string.machine_trial_no_internet, RED);
+                else if (answer == MachineTrial.Result.PHONE) judge(R.string.machine_http, 0xFFB45309);
+                else if (answer == MachineTrial.Result.NONE) judge(R.string.machine_only_direct, RED);
+                else if (answer == MachineTrial.Result.NO_SETTING) {
+                    judge(R.string.machine_no_setting, RED);
+                    manual.setVisibility(View.VISIBLE);
+                }
+            });
+            back(trial, world);
+        });
+    }
+
+    private void putBack(MachineTrial trial, Outside world) {
+        work.execute(() -> back(trial, world));
+    }
+
+    /** Also when the screen is already closed: the machine is somebody else's. */
+    private void back(MachineTrial trial, Outside world) {
+        world.ending = true;
+        if (kept(world.number) == null) { // nothing was changed
+            onScreen(this::search);
+            return;
+        }
+        onScreen(() -> say(R.string.machine_putting_back, GREY));
+        boolean done = false;
+        wire.acquireUninterruptibly();
+        try {
+            trial.putBack();
+            done = true;
+        } catch (IOException | RuntimeException e) {
+            note("put back: " + e);
+        } finally {
+            wire.release();
+        }
+        boolean good = done;
+        onScreen(() -> {
+            line(getString(good ? R.string.machine_back_done : R.string.machine_back_failed), good ? GREEN : RED);
+            search();
+        });
+    }
+
+    private void judge(int what, int color) {
+        verdict.setText(what);
+        verdict.setTextColor(color);
+        note(getString(what));
+    }
+
+    /** The settings a machine had before our trial, kept until they are back in it. */
+    private Map<String, String> kept(String number) {
+        String text = getSharedPreferences("machines", MODE_PRIVATE).getString(number, null);
+        if (text == null) return null;
+        try {
+            JSONObject json = new JSONObject(text);
+            Map<String, String> own = new LinkedHashMap<>();
+            for (Iterator<String> names = json.keys(); names.hasNext(); ) {
+                String name = names.next();
+                own.put(name, json.getString(name));
+            }
+            return own;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** What the trial needs of this phone. */
+    private final class Outside implements MachineTrial.World {
+        private static final int AWAY_MS = 110_000;
+        private final int key;
+        private final String number;
+        private String host;
+        volatile boolean siteAnswered;
+        volatile boolean ending;
+
+        Outside(String host, int key, String number) {
+            this.host = host;
+            this.key = key;
+            this.number = number;
+        }
+
+        @Override
+        public ZkMachine connect() throws IOException {
+            long until = System.nanoTime() + AWAY_MS * 1_000_000L;
+            for (int n = 1; ; n++) {
+                if (stopped()) throw new MachineTrial.Stopped();
+                try {
+                    // After a restart it may have got another address.
+                    for (String one : n % 3 == 0 ? ZkMachine.find(CameraFinder.neighbours(), ZkMachine.PORT) : java.util.Collections.singleton(host)) {
+                        ZkMachine machine = at(one);
+                        if (machine != null) return machine;
+                    }
+                    if (System.nanoTime() > until) throw new IOException("machine is gone");
+                    Thread.sleep(2000);
+                } catch (InterruptedException e) {
+                    throw new MachineTrial.Stopped();
+                }
+            }
+        }
+
+        private ZkMachine at(String one) throws ZkMachine.NeedsKey {
+            ZkMachine machine = null;
+            try {
+                machine = ZkMachine.connect(one, ZkMachine.PORT, key);
+                if (number.equals(machine.option("~SerialNumber"))) {
+                    host = one;
+                    return machine;
+                }
+            } catch (ZkMachine.NeedsKey e) {
+                if (one.equals(host)) throw e;
+            } catch (IOException e) {
+                note("not yet: " + e);
+            }
+            if (machine != null) machine.close();
+            return null;
+        }
+
+        @Override
+        public long siteHeard() {
+            try {
+                HttpURLConnection request = (HttpURLConnection) new URL(site + "/api/device/app-contact").openConnection();
+                request.setConnectTimeout(10_000);
+                request.setReadTimeout(20_000);
+                request.setRequestMethod("POST");
+                request.setRequestProperty("Content-Type", "application/json");
+                request.setDoOutput(true);
+                request.getOutputStream().write(("{\"token\":\"" + token + "\",\"serial\":\"" + number + "\"}").getBytes(StandardCharsets.UTF_8));
+                int status = request.getResponseCode();
+                String text = "";
+                if (status == 200) {
+                    siteAnswered = true;
+                    byte[] part = new byte[200];
+                    int n = request.getInputStream().read(part);
+                    text = n > 0 ? new String(part, 0, n, StandardCharsets.UTF_8) : "";
+                } else {
+                    note("site asked: " + status);
+                }
+                request.disconnect();
+                Matcher ago = Pattern.compile("\"ago\":(\\d{1,15})").matcher(text);
+                return ago.find() ? Long.parseLong(ago.group(1)) : -1;
+            } catch (IOException e) {
+                note("site asked: " + e);
+                return -1;
+            }
+        }
+
+        @Override
+        public long phoneHeard() {
+            Long at = calls.get(number);
+            return at == null ? -1 : (System.nanoTime() - at) / 1_000_000;
+        }
+
+        @Override
+        public String phoneHost() {
+            if (relay == null) return null;
+            List<String> own = CameraFinder.ownAddresses();
+            String start = host.substring(0, host.lastIndexOf('.') + 1);
+            for (String one : own) if (one.startsWith(start)) return one;
+            return own.isEmpty() ? null : own.get(0);
+        }
+
+        @Override
+        public int phonePort() {
+            return relay.port();
+        }
+
+        @Override
+        public void keep(Map<String, String> own) {
+            // commit: written before the machine is touched
+            getSharedPreferences("machines", MODE_PRIVATE).edit().putString(number, new JSONObject(own).toString()).commit();
+        }
+
+        @Override
+        public void forget() {
+            getSharedPreferences("machines", MODE_PRIVATE).edit().remove(number).commit();
+        }
+
+        @Override
+        public void trying(MachineTrial.Way way, boolean restarted) {
+            note("trying " + way + (restarted ? ", restarted" : ""));
+            int what = way == MachineTrial.Way.INTERNET ? R.string.machine_trying_internet : R.string.machine_trying_phone;
+            onScreen(() -> say(getString(what) + (restarted ? "\n" + getString(R.string.machine_restarting) : ""), GREY));
+        }
+
+        @Override
+        public void note(String what) {
+            MachineActivity.this.note(what);
+        }
+
+        @Override
+        public boolean stopped() {
+            return !ending && (stopTrial || leaving);
+        }
+    }
+
     // ---- way 2: this phone is the machine's server --------------------------------------
 
     private void startRelay() {
@@ -290,6 +613,7 @@ public class MachineActivity extends Activity {
 
     private void heard(String number, String path, int status, String punches) {
         note("cloud: " + path + " -> " + status);
+        calls.put(number, System.nanoTime());
         onScreen(() -> {
             relayState.setText(getString(R.string.machine_relay_heard, number));
             relayState.setTextColor(GREEN);
@@ -362,6 +686,7 @@ public class MachineActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (question != null) question.dismiss();
         super.onDestroy();
         leaving = true;
         MachineRelay old = relay;
@@ -385,29 +710,23 @@ public class MachineActivity extends Activity {
         network.addView(button(R.string.machine_open_settings, v -> startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS))));
 
         LinearLayout direct = card(R.string.machine_way_direct);
-        direct.addView(text(getString(R.string.machine_direct_how), 15, GREY));
-        direct.addView(button(R.string.machine_search, v -> search()));
-        found = column(direct);
-        hostInput = input(InputType.TYPE_CLASS_PHONE);
-        hostInput.setHint(R.string.machine_host_hint);
-        direct.addView(hostInput);
-        direct.addView(button(R.string.machine_connect, v -> {
-            String host = hostInput.getText().toString().trim();
-            if (host.matches("\\d{1,3}(\\.\\d{1,3}){3}")) connect(host, 0);
-        }));
         state = text("", 16, GREY);
         direct.addView(state);
+        found = column(direct);
+        stopButton = button(R.string.machine_trial_stop, v -> {
+            stopTrial = true;
+            v.setVisibility(View.GONE);
+        });
+        stopButton.setVisibility(View.GONE);
+        direct.addView(stopButton);
+        verdict = text("", 17, GREY);
+        direct.addView(verdict);
         machineButtons = column(direct);
         machineButtons.addView(text(getString(R.string.machine_try_finger), 16, Color.BLACK));
         machineButtons.addView(button(R.string.machine_door, v -> openDoor()));
+        trialButton = button(R.string.machine_trial, null);
+        machineButtons.addView(trialButton);
         machineButtons.setVisibility(View.GONE);
-
-        LinearLayout cloud = card(R.string.machine_way_cloud);
-        relayHow = text("", 16, Color.BLACK);
-        relayHow.setTextIsSelectable(true);
-        cloud.addView(relayHow);
-        relayState = text(getString(R.string.machine_relay_waiting), 15, GREY);
-        cloud.addView(relayState);
 
         LinearLayout results = card(R.string.machine_results);
         addButton = button(R.string.machine_add, v -> addToSite());
@@ -416,8 +735,26 @@ public class MachineActivity extends Activity {
         log = text("", 15, GREY);
         results.addView(log);
         results.addView(button(R.string.machine_share, v -> shareReport()));
+
+        all.addView(button(R.string.machine_manual, v -> manual.setVisibility(manual.getVisibility() == View.GONE ? View.VISIBLE : View.GONE)));
+        manual = card(R.string.machine_manual);
+        manual.setVisibility(View.GONE);
+        hostInput = input(InputType.TYPE_CLASS_PHONE);
+        hostInput.setHint(R.string.machine_host_hint);
+        manual.addView(hostInput);
+        manual.addView(button(R.string.machine_connect, v -> {
+            String host = hostInput.getText().toString().trim();
+            if (stopButton.getVisibility() == View.GONE && host.matches("\\d{1,3}(\\.\\d{1,3}){3}")) connect(host, 0);
+        }));
+        relayHow = text("", 16, Color.BLACK);
+        relayHow.setTextIsSelectable(true);
+        manual.addView(relayHow);
+        relayState = text(getString(R.string.machine_relay_waiting), 15, GREY);
+        manual.addView(relayState);
+
         all.addView(button(R.string.camera_close, v -> finish()));
         startRelay();
+        search();
     }
 
     private void say(int what, int color) {

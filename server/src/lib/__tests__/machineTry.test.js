@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { noteRefused, noteAccepted, nearby, _refused } = require("../deviceContacts.js");
+const { noteRefused, noteAccepted, noteCall, lastCall, nearby, _refused } = require("../deviceContacts.js");
 const { signMachinePass, isMachinePass } = require("../machinePass.js");
 const { signStreamToken } = require("../cameraStreamAuth.js");
 const { isRecordedTime } = require("../bdTime.js");
@@ -19,6 +19,13 @@ describe("machines that knocked", () => {
     expect(nearby("1.1.1.1", 1000 + 16 * 60_000)).toEqual([]);
     noteAccepted("BRX7201234567");
     expect(nearby("1.1.1.1", 2000)).toEqual([]);
+  });
+  it("tell when they last called by themselves", () => {
+    expect(lastCall("BRX7201234567")).toBe(null);
+    noteCall("BRX7201234567", 1000);
+    noteCall("<b>", 1000);
+    expect(lastCall("BRX7201234567", 4000)).toBe(3000);
+    expect(lastCall("<b>")).toBe(null);
   });
   it("cannot fill the memory", () => {
     for (let i = 0; i < 500; i++) noteRefused(`SN${1000 + i}`, "1.1.1.1", "UNKNOWN");

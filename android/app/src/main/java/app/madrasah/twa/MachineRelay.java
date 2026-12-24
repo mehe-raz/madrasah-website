@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
  */
 final class MachineRelay implements Closeable {
     static final int PORT = 8081;
+    /** Tells the site that the machine did not call by itself. */
+    private static final String PHONE = "via=phone";
     private static final int LARGEST = 2 * 1024 * 1024;
     private static final Pattern FIRST_LINE = Pattern.compile("(GET|POST) (/iclock/[^\\s#]*) HTTP/1\\.[01]");
     private static final Pattern SERIAL = Pattern.compile("[?&]SN=([A-Za-z0-9_-]{1,32})", Pattern.CASE_INSENSITIVE);
@@ -105,7 +107,7 @@ final class MachineRelay implements Closeable {
         byte[] answer = "ERROR".getBytes(StandardCharsets.US_ASCII);
         String date = null;
         try {
-            request = (HttpURLConnection) new URL(site + path).openConnection();
+            request = (HttpURLConnection) new URL(site + path + (path.indexOf('?') < 0 ? "?" : "&") + PHONE).openConnection();
             request.setConnectTimeout(10_000);
             request.setReadTimeout(40_000); // the free server may be asleep
             request.setInstanceFollowRedirects(false);
@@ -133,7 +135,7 @@ final class MachineRelay implements Closeable {
     /** Sends punches read straight from the machine, the way the machine itself would. Returns the site's answer, 0 = not reached. */
     static int sendPunch(String site, String serial, String pin, String time) {
         try {
-            HttpURLConnection request = (HttpURLConnection) new URL(site + "/iclock/cdata?SN=" + serial + "&table=ATTLOG&Stamp=0").openConnection();
+            HttpURLConnection request = (HttpURLConnection) new URL(site + "/iclock/cdata?SN=" + serial + "&table=ATTLOG&Stamp=0&" + PHONE).openConnection();
             request.setConnectTimeout(10_000);
             request.setReadTimeout(40_000);
             request.setRequestMethod("POST");

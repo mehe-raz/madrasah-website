@@ -39,6 +39,7 @@ const { isKioskKey, isKioskToken, newToken, sha256 } = require("../lib/kioskKey"
 const { isKioskOpen } = require("../lib/kioskWindow");
 
 const { isMachinePass } = require("../lib/machinePass");
+const { lastCall } = require("../lib/deviceContacts");
 
 const router = express.Router();
 
@@ -120,6 +121,12 @@ router.post("/punch", devicePunchLimiter, validate(devicePunchSchema), async (re
 // The Android app asks whether it was opened from the devices page.
 router.post("/app-pass", deviceLatestLimiter, (req, res) => {
   res.status(isMachinePass(req.body?.token) ? 200 : 401).json({});
+});
+
+// ...and whether a machine it has just set up reached this server by itself.
+router.post("/app-contact", deviceLatestLimiter, (req, res) => {
+  if (!isMachinePass(req.body?.token)) return res.status(401).json({});
+  res.json({ ago: lastCall(String(req.body.serial || "")) });
 });
 
 const NOT_FOUND = { error: "ডিভাইস খুঁজে পাওয়া যায়নি" };
