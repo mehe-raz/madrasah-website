@@ -11,6 +11,7 @@ const { saveCopy, readCopy } = require("./unsentCopy");
 const { createLocalCameras, createStore } = require("./localCameras");
 const { startEngine, SCHEME_RULES } = require("./people/engine");
 const { createPeopleStore } = require("./people/store");
+const { createClasses } = require("./people/classes");
 const { createRecognition } = require("./people");
 const { createDesk } = require("./people/desk");
 const { createAlarms } = require("./alarms");
@@ -104,11 +105,12 @@ function allowAlarms(fromSite) {
 /** Recognising people (a trial, docs/PEOPLE_RECOGNITION.md). */
 function allowRecognition(fromSite) {
   const people = createPeopleStore(path.join(app.getPath("userData"), "people"), safeStorage);
+  const classes = createClasses(path.join(app.getPath("userData"), "classes"), safeStorage, () => alarms?.lessons() ?? []);
   const cameraStore = createStore(path.join(app.getPath("userData"), "camera-codes.bin"), safeStorage);
-  const recognition = createRecognition({ people, cameraStore, startEngine });
+  const recognition = createRecognition({ people, classes, cameraStore, startEngine });
   // The website itself says who is logged in, not the page.
   const askSite = () => session.defaultSession.fetch(site + "/api/auth/me", { credentials: "include" });
-  const desk = createDesk({ people, recognition, askSite });
+  const desk = createDesk({ people, classes, recognition, askSite });
   ipcMain.handle("people", (event, what, ...args) => (fromSite(event) ? desk(what, args) : null));
   // The login is the only cookie of the site that pages cannot read.
   session.defaultSession.cookies.on("changed", (_event, cookie) => cookie.httpOnly && desk.newLogin());
@@ -116,13 +118,16 @@ function allowRecognition(fromSite) {
   const forgetOld = () => {
     try {
       people.forgetOld();
+      classes.forgetOld();
     } catch (err) {
       console.error("[people]", err.message);
     }
   };
   forgetOld();
   setInterval(forgetOld, 60 * 60_000);
-  recognition.resume().catch((err) => console.error("[people]", err.message));
+  const goOn = () => recognition.sync().catch((err) => console.error("[people]", err.message));
+  void goOn();
+  setInterval(goOn, 10_000); // lessons begin and end
 }
 
 function createWindow() {

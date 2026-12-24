@@ -135,6 +135,64 @@ export interface AddedPhoto {
   error?: string;
 }
 
+/** A place in the picture, in parts of its width and height (0 to 1). */
+export interface Part {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface Child {
+  kind: "student";
+  refId: number;
+  name: string;
+  group: string;
+}
+
+/** The seats in front of a camera (desktop/src/people/classes.js). */
+export interface ClassRoom {
+  camera: WatchedCamera;
+  minSeconds: number;
+  lateMinutes: number;
+  /** How far a head must turn before it counts: 0.25, 0.35 (about 30 degrees) or 0.5. */
+  turned: number;
+  seats: { id: string; box: Part; who: Child }[];
+  /** What is measured there at this moment. */
+  now: { kind: "wake" | "study"; title: string; end: number; seats: { id: string; state: "book" | "away" | "up" | "gone" | "unclear"; known: boolean; width: number | null; sat: number | null }[] }[];
+}
+
+export interface ClassEvent {
+  id: string;
+  kind: "away" | "talk" | "up" | "gone" | "late";
+  from: number;
+  to: number;
+  /** False: counts only after a teacher's yes. */
+  sure: boolean;
+  /** late: did not come at all while it was measured. */
+  never?: boolean;
+  with: string | null;
+  who: Child;
+  title: string;
+  camera: string;
+  clip: number;
+  answer: { right: boolean; by: string } | null;
+}
+
+export interface ClassOverview {
+  rooms: ClassRoom[];
+  waiting: ClassEvent[];
+  waitingCount: number;
+  /** [right, wrong] */
+  score: Partial<Record<ClassEvent["kind"], [number, number]>>;
+  people: { key: string; name: string; group: string }[];
+}
+
+export interface ClassReport {
+  events: ClassEvent[];
+  days: { day: string; title: string; seconds?: Record<"book" | "away" | "up" | "gone" | "unclear", number>; satAfter?: number | null; /** The camera came on late: they may have been there before. */ unsure?: boolean }[];
+}
+
 type Answer = { ok: unknown } | { error: string } | null;
 export type PeopleBridge = (what: string, ...args: unknown[]) => Promise<Answer>;
 
@@ -175,4 +233,19 @@ export const recognition = {
   addPhoto: (id: string, from: Uint8Array | number) => ask<AddedPhoto>("addPhoto", id, from),
   photo: (id: string, photoId: string) => ask<string | null>("photo", id, photoId),
   removePhoto: (id: string, photoId: string) => ask<null>("removePhoto", id, photoId),
+  /** What a watched camera shows there now, enlarged from its full size. */
+  zoom: (cameraId: number, box: Part) => ask<string | null>("zoom", cameraId, box),
+
+  // Reading time and calls (docs/CLASS_ATTENTION.md)
+  classes: () => ask<ClassOverview>("classes"),
+  /** Shows a camera for marking seats; stays on for a minute after the last question. */
+  classCamera: (camera: WatchedCamera) => ask<{ state: WatchState; picture: string | null }>("classCamera", camera),
+  saveRoom: (room: Omit<ClassRoom, "now" | "seats"> & { seats: { id?: string; box: Part; who: Child }[]; permission: boolean }) => ask<null>("saveRoom", room),
+  removeRoom: (cameraId: number) => ask<null>("removeRoom", cameraId),
+  /** "Everybody reads now": how many faces were seen. */
+  classReading: (cameraId: number) => ask<number>("classReading", cameraId),
+  classJudge: (id: string, right: boolean) => ask<null>("classJudge", id, right),
+  classClip: (id: string) => ask<{ t: number; photo: string }[]>("classClip", id),
+  classReport: (key: string) => ask<ClassReport>("classReport", key),
+  classForget: (key: string) => ask<null>("classForget", key),
 };

@@ -11,6 +11,7 @@ const GRACE_MINUTES = 2; // also after a restart at the very minute
 const DHAKA_MS = 6 * 60 * 60 * 1000;
 const HERE = ["computer", "both", "voice"]; // "camera" and "cloud" are the server's
 const KEY = /^(siren|bell|chime|beep|s[1-9]\d{0,8})$/;
+const COLLECT = { late: ["wake"], study: ["study"], both: ["wake", "study"] };
 const MAX_BYTES = 1_000_000;
 
 /** The name of this ringing ("2026-12-24 08:00") if it is due now, else null. The same rules as server/src/lib/cameraAlarms.js. */
@@ -26,6 +27,18 @@ function dueKey(alarm, holidays, now) {
   const key = `${today} ${alarm.atTime}`;
   // The server switches a one-time alarm off as soon as its minute comes: that is no reason not to ring.
   return alarm.active || (!alarm.days && alarm.lastRunKey === key) ? key : null;
+}
+
+/**
+ * What the cameras should collect after this alarm today (people/classes.js),
+ * or null: { id, title, kinds, cameraId, start, end }. Wherever it rings.
+ */
+function lessonOf(alarm, holidays, now) {
+  if (!COLLECT[alarm.collect] || !alarm.collectCameraId) return null;
+  const today = new Date(now + DHAKA_MS).toISOString().slice(0, 10);
+  const start = Date.parse(`${today}T${alarm.atTime}:00+06:00`);
+  if (!dueKey({ ...alarm, playOn: "computer" }, holidays, start)) return null;
+  return { id: alarm.id, title: [alarm.atTime, alarm.name].filter(Boolean).join(" "), kinds: COLLECT[alarm.collect], cameraId: alarm.collectCameraId, start, end: start + alarm.collectMinutes * 60_000 };
 }
 
 /**
@@ -91,6 +104,7 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, say, sayNothing = 
 
   return {
     check,
+    lessons: () => state.alarms.map((a) => lessonOf(a, state.holidays, now())).filter(Boolean),
     status: () => ({ on: state.on, rang: Object.fromEntries(Object.entries(state.rang).map(([id, r]) => [id, { at: r.key, failed: r.failed, why: r.why || "" }])) }),
     setOn(on) {
       state.on = on === true;
@@ -103,6 +117,10 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, say, sayNothing = 
       const text = (v) => (typeof v === "string" ? v.slice(0, 60) : "");
       state.alarms = alarms.slice(0, 500).filter((a) => /^\d\d:\d\d$/.test(a.atTime)).map((a) => ({
         id: Number(a.id),
+        name: text(a.name),
+        collect: Object.hasOwn(COLLECT, a.collect ?? "") ? a.collect : "",
+        collectMinutes: Math.min(300, Math.max(5, Number(a.collectMinutes) || 30)),
+        collectCameraId: Number(a.collectCameraId) || 0,
         atTime: a.atTime,
         days: text(a.days),
         seconds: Math.min(300, Math.max(3, Number(a.seconds) || 10)),
@@ -141,4 +159,4 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, say, sayNothing = 
   };
 }
 
-module.exports = { createAlarms, dueKey };
+module.exports = { createAlarms, dueKey, lessonOf };

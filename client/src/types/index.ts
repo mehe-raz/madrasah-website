@@ -1125,6 +1125,10 @@ export interface CameraAlarm {
   sound: string;
   /** voice: the camera's loudspeaker, but the Windows program speaks through it */
   playOn: "camera" | "cloud" | "computer" | "both" | "voice";
+  /** What the Windows program collects afterwards (docs/CLASS_ATTENTION.md), for how long, on which camera. */
+  collect: "" | "late" | "study" | "both";
+  collectMinutes: number;
+  collectCameraId: number | null;
   skipHolidays: boolean;
   pauseFrom: string;
   pauseTo: string;

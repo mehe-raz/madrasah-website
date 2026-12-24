@@ -19,8 +19,19 @@ function isPerson(p) {
   );
 }
 
+const isPart = (v) => Number.isFinite(v) && v >= 0 && v <= 1;
+const isBox = (b) => [b?.x, b?.y, b?.w, b?.h].every(isPart) && b.w >= 0.02 && b.h >= 0.02 && b.x + b.w <= 1.001 && b.y + b.h <= 1.001;
+const isWhole = (v, from, to) => Number.isInteger(v) && v >= from && v <= to;
+
+const isRoom = (r) =>
+  isCamera(r?.camera) && typeof r.permission === "boolean" && isWhole(r.minSeconds, 10, 120) && isWhole(r.lateMinutes, 1, 60) && [0.25, 0.35, 0.5].includes(r.turned) &&
+  Array.isArray(r.seats) && r.seats.length > 0 && r.seats.length <= 12 &&
+  r.seats.every((x) => (x.id === undefined || isText(x.id, 64)) && isBox(x.box) && x.who?.kind === "student" && Number.isInteger(x.who.refId) && isText(x.who.name, 200) && typeof x.who.group === "string" && x.who.group.length <= 200) &&
+  new Set(r.seats.map((x) => x.who.refId)).size === r.seats.length;
+const cameraOnly = ({ id, name, deviceId, channel }) => ({ id, name, deviceId, channel });
+
 /** askSite(): the answer of the website's /api/auth/me. */
-function createDesk({ people, recognition, askSite, now = Date.now }) {
+function createDesk({ people, classes, recognition, askSite, now = Date.now }) {
   let who = null; // { name, role, at }
 
   async function whoIsIt() {
@@ -65,7 +76,31 @@ function createDesk({ people, recognition, askSite, now = Date.now }) {
     setStrict: [ADMINS, Number.isFinite, (strict) => people.setStrict(strict)],
 
     watch: [ADMINS, (cameras) => Array.isArray(cameras) && cameras.every(isCamera), (cameras) =>
-      recognition.watch(cameras.map(({ id, name, deviceId, channel }) => ({ id, name, deviceId, channel })))],
+      recognition.watch(cameras.map(cameraOnly))],
+    zoom: [TEACHERS, (id, box) => Number.isInteger(id) && isBox(box), async (id, box) => jpeg(await recognition.zoom(id, box))],
+
+    // Lessons (classes.js): an admin marks the seats, a teacher judges what was found.
+    classes: [TEACHERS, always, () => classes.overview()],
+    classCamera: [ADMINS, isCamera, async (camera) => {
+      const { state, latest } = await recognition.setup(cameraOnly(camera));
+      return { state, picture: latest && jpeg(latest.picture) };
+    }],
+    saveRoom: [ADMINS, isRoom, async ({ camera, permission, minSeconds, lateMinutes, turned, seats }, user) => {
+      classes.saveRoom({ camera: cameraOnly(camera), permission, minSeconds, lateMinutes, turned, seats: seats.map((s) => ({ id: s.id, box: { x: s.box.x, y: s.box.y, w: s.box.w, h: s.box.h }, who: { kind: "student", refId: s.who.refId, name: s.who.name, group: s.who.group } })) }, user.name);
+      await recognition.sync();
+    }],
+    removeRoom: [ADMINS, Number.isInteger, async (cameraId) => {
+      classes.removeRoom(cameraId);
+      await recognition.sync();
+    }],
+    classReading: [TEACHERS, Number.isInteger, (cameraId) => classes.reading(cameraId)],
+    classJudge: [TEACHERS, (id, right) => isId(id) && typeof right === "boolean", (id, right, user) => classes.judge(id, right, user.name)],
+    classClip: [TEACHERS, isId, (id) => classes.clip(id)],
+    classReport: [TEACHERS, (key) => isText(key, 220), (key) => classes.report(key)],
+    classForget: [ADMINS, (key) => isText(key, 220), async (key) => {
+      classes.forget(key);
+      await recognition.sync();
+    }],
     list: [ADMINS, always, () => people.list()],
     save: [ADMINS, isPerson, (person, user) => people.save(person, user.name)],
     remove: [ADMINS, isId, (id) => people.remove(id)],

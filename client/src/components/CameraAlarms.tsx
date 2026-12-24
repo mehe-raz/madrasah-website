@@ -26,11 +26,23 @@ const NEW_ALARM = {
   pauseFrom: "",
   pauseTo: "",
   active: true,
+  collect: "" as const,
+  collectMinutes: 30,
+  collectCameraId: null as number | null,
 };
+/** Calls of the day to start from (names and words: cameras.calls); the times are only a proposal. */
+const CALLS = [
+  { key: "dawn", atTime: "04:30", collect: "late" },
+  { key: "noon", atTime: "14:30", collect: "late" },
+  { key: "study", atTime: "08:00", collect: "study" },
+  { key: "dua", atTime: "17:00", collect: "" },
+  { key: "prayer", atTime: "13:00", collect: "" },
+  { key: "meal", atTime: "13:30", collect: "" },
+] as const;
 
 const dayList = (days: string) => (days ? days.split(",").map(Number) : []);
-const toInput = ({ cameraId, name, atTime, days, seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active }: CameraAlarm): CameraAlarmInput => ({
-  cameraId, name, atTime, days: dayList(days), seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active,
+const toInput = ({ cameraId, name, atTime, days, seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active, collect, collectMinutes, collectCameraId }: CameraAlarm): CameraAlarmInput => ({
+  cameraId, name, atTime, days: dayList(days), seconds, sound, playOn, skipHolidays, pauseFrom, pauseTo, active, collect, collectMinutes, collectCameraId,
 });
 
 export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
@@ -40,6 +52,7 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
 
   const [alarms, setAlarms] = useState<CameraAlarm[]>([]);
   const [form, setForm] = useState<CameraAlarmInput>({ ...NEW_ALARM, cameraId: cameras[0].id });
+  const [call, setCall] = useState<(typeof CALLS)[number]["key"] | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [sounds, setSounds] = useState<AlarmSound[]>([]);
   const [can, setCan] = useState<Record<number, boolean>>({}); // camera -> takes other sounds than its siren
@@ -125,7 +138,15 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
   };
 
   const change = (part: Partial<CameraAlarmInput>) => setForm((f) => ({ ...f, ...part }));
+  const start = ({ key, atTime, collect }: (typeof CALLS)[number]) => {
+    const { name } = c.calls[key];
+    const own = sounds.find((s) => s.name === name);
+    setCall(key);
+    setEditingId(null);
+    setForm({ ...NEW_ALARM, cameraId: form.cameraId, name, atTime, days: [...WEEK], seconds: 20, sound: own ? `s${own.id}` : "chime", playOn: "cloud", collect, collectMinutes: collect === "study" ? 60 : 30, collectCameraId: collect ? form.cameraId : null });
+  };
   const reset = () => {
+    setCall(null);
     setEditingId(null);
     setForm({ ...NEW_ALARM, cameraId: form.cameraId });
   };
@@ -208,6 +229,19 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
           <span>{c.alarmHere}</span>
         </label>
       )}
+
+      <Card>
+        <h3 className="page-header__title">{c.callsTitle}</h3>
+        <p className="page-subtitle">{c.callsHint}</p>
+        <div className="camera-alarm__days">
+          {CALLS.map((x) => (
+            <Button key={x.key} variant={call === x.key ? "sky" : "outline"} aria-pressed={call === x.key} onClick={() => start(x)}>
+              {c.calls[x.key].name}
+              {sounds.some((s) => s.name === c.calls[x.key].name) && " ✓"}
+            </Button>
+          ))}
+        </div>
+      </Card>
 
       <Card>
         <h3 className="page-header__title">{editingId ? c.alarmEdit : c.alarmNew}</h3>
@@ -304,6 +338,39 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
             );
           })}
         </div>
+        <div className="form-grid mt-18">
+          <Field label={c.collectWhat}>
+            <Select
+              value={form.collect}
+              onChange={(e) => {
+                const collect = e.target.value as CameraAlarmInput["collect"];
+                change({ collect, collectCameraId: collect ? (form.collectCameraId ?? form.cameraId) : null });
+              }}
+            >
+              <option value="">{c.collectNone}</option>
+              <option value="late">{c.collectLate}</option>
+              <option value="study">{c.collectStudy}</option>
+              <option value="both">{c.collectBoth}</option>
+            </Select>
+          </Field>
+          {form.collect && (
+            <>
+              <Field label={c.collectCamera}>
+                <Select value={form.collectCameraId ?? ""} onChange={(e) => change({ collectCameraId: Number(e.target.value) })}>
+                  {cameras.map((cam) => (
+                    <option key={cam.id} value={cam.id}>
+                      {cam.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label={c.collectMinutes}>
+                <Input type="number" min={5} max={300} value={form.collectMinutes} onChange={(e) => change({ collectMinutes: Number(e.target.value) })} />
+              </Field>
+            </>
+          )}
+        </div>
+        {form.collect && <p className="page-subtitle">{c.collectHint}</p>}
         <label className="events-filter-toggle">
           <input type="checkbox" checked={form.skipHolidays} onChange={(e) => change({ skipHolidays: e.target.checked })} />
           <span>{c.alarmSkipHolidays}</span>
@@ -334,6 +401,8 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
       </Card>
 
       <AlarmSounds
+        key={call ?? ""}
+        suggested={call && c.calls[call]}
         sounds={sounds}
         onListen={listen}
         onChange={async (added) => {
@@ -360,6 +429,7 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
                 a.playOn === "voice" ? c.viaComputer : a.playOn === "cloud" ? c.viaCloud : a.playOn !== "camera" && c.onComputer,
               ].filter(Boolean).join(" + ")}{" "}
               · {a.seconds}s
+              {a.collect && ` · ${{ late: c.collectLate, study: c.collectStudy, both: c.collectBoth }[a.collect]} (${cameras.find((cam) => cam.id === a.collectCameraId)?.name ?? "–"}, ${a.collectMinutes} ${c.minutesShort})`}
               {a.pauseFrom && ` · ${c.alarmPaused}: ${a.pauseFrom}${a.pauseTo ? ` – ${a.pauseTo}` : ""}`}
             </div>
             {a.playOn !== "camera" && here?.rang[a.id] && (

@@ -146,7 +146,11 @@ const cameraAlarmSchema = z
     pauseFrom: DATE_OR_EMPTY.optional().default(""),
     pauseTo: DATE_OR_EMPTY.optional().default(""),
     active: z.boolean().optional().default(true),
+    collect: z.enum(["", "late", "study", "both"]).optional().default(""),
+    collectMinutes: z.number().int().min(5).max(300).optional().default(30),
+    collectCameraId: z.number().int().positive().nullable().optional().default(null),
   })
+  .refine((a) => !a.collect || a.collectCameraId, { message: "কোন ক্যামেরা দেখে তথ্য জমাবে, বেছে দিন" })
   .refine((a) => !a.pauseTo || (a.pauseFrom && a.pauseTo >= a.pauseFrom), {
     message: "বন্ধ রাখার শেষ তারিখ শুরুর তারিখের পরে হতে হবে",
   });

@@ -187,7 +187,7 @@ const imouCamera = (id) =>
     [Number(id)]
   );
 
-const alarmDetails = (a) => ({ atTime: a.atTime, days: a.days, seconds: a.seconds, sound: a.sound, playOn: a.playOn, active: a.active });
+const alarmDetails = (a) => ({ atTime: a.atTime, days: a.days, seconds: a.seconds, sound: a.sound, playOn: a.playOn, active: a.active, collect: a.collect });
 
 /** Sends an alarm's sound to the camera beforehand, so that it rings on time. */
 async function sendAhead(alarm) {
@@ -252,7 +252,7 @@ router.get("/alarms", async (_req, res) => {
   res.json(await db.all('SELECT * FROM camera_alarms ORDER BY "atTime", id'));
 });
 
-const ALARM_FIELDS = ["cameraId", "name", "atTime", "days", "seconds", "sound", "playOn", "skipHolidays", "pauseFrom", "pauseTo", "active"];
+const ALARM_FIELDS = ["cameraId", "name", "atTime", "days", "seconds", "sound", "playOn", "skipHolidays", "pauseFrom", "pauseTo", "active", "collect", "collectMinutes", "collectCameraId"];
 
 router.post("/alarms", validate(cameraAlarmSchema), async (req, res) => {
   if (!(await imouCamera(req.body.cameraId))) return res.status(400).json({ error: "Imou ক্যামেরা বেছে নিন" });

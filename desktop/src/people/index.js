@@ -11,8 +11,9 @@ const AGAIN_MS = 15_000; // a camera that went away
 const HD_AGAIN_MS = 10 * 60_000; // it may only have been a bad connection
 const CHECKED_MS = 30 * 60_000; // after a teacher's answer, do not ask about the same person at once
 const CAMERAS_MAX = 4;
+const SETUP_MS = 60_000; // a camera shown while an admin marks the seats
 
-function createRecognition({ people, cameraStore, startEngine, cameraOptions = {}, now = Date.now }) {
+function createRecognition({ people, classes = null, cameraStore, startEngine, cameraOptions = {}, now = Date.now }) {
   // Its own connections: leaving the camera page must not end them.
   const network = createLocalCameras({ store: cameraStore, ...cameraOptions });
   const watched = new Map(); // camera id -> { camera, state, tracks, latest, ... }
@@ -95,9 +96,11 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
     early.forEach(pass);
   }
 
-  function seen(id, { width, height, people: found, picture, took }) {
+  function seen(id, { width, height, people: found, picture, took, seats = [] }) {
     const w = watched.get(id);
     if (!w) return;
+    if (seats.length) classes?.seen(id, seats);
+    if (!w.everybody) return void (w.latest = { at: now(), width, height, took, picture, people: [] });
     const heightOf = learnHeight(people.heights(id));
     const known = people.known();
     const names = new Map(known.map((p) => [p.id, p.name]));
@@ -166,30 +169,61 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
     engine?.video(id, { ended: true });
   };
 
+  /**
+   * The cameras an admin chose for recognising people, those of the lessons
+   * that are on now (classes.js), and one an admin is marking seats on.
+   */
+  const setup = new Map(); // camera id -> { camera, until }
+  async function sync() {
+    const wanted = new Map();
+    const want = (camera) => wanted.get(camera.id) ?? (wanted.size < CAMERAS_MAX && wanted.set(camera.id, { camera, everybody: false, seats: [] }).get(camera.id));
+    for (const { camera, seats } of classes?.due() ?? []) Object.assign(want(camera) || {}, { seats });
+    for (const [id, { camera, until }] of setup) until < now() ? setup.delete(id) : want(camera);
+    for (const camera of people.cameras()) Object.assign(want(camera) || {}, { everybody: true });
+
+    for (const id of [...watched.keys()]) if (!wanted.has(id)) stopCamera(id);
+    if (!wanted.size) return;
+    await getEngine();
+    for (const [id, { camera, everybody, seats }] of wanted) {
+      engine?.video(id, { wishes: { everybody, seats } });
+      if (watched.has(id)) {
+        watched.get(id).everybody = everybody;
+        continue;
+      }
+      const w = { camera, everybody, state: "CONNECTING", tracks: createTracks(), latest: null, go: 0 };
+      watched.set(id, w);
+      void connect(w);
+    }
+  }
+
   return {
-    /** Goes on with the cameras an admin chose before the program was closed. */
-    resume() {
-      return this.watch(people.cameras());
+    /** What a camera shows, for marking the seats; keeps it on for a minute. */
+    async setup(camera) {
+      const isNew = !setup.has(camera.id);
+      setup.set(camera.id, { camera, until: now() + SETUP_MS });
+      if (isNew) await sync();
+      const w = watched.get(camera.id);
+      return w ? { state: w.state, latest: w.latest } : { state: "NOT_FOUND", latest: null };
     },
 
-    /** Watches these cameras and no others. */
+    /** A part of what a camera shows now (0 to 1), from its full size. */
+    async zoom(cameraId, box) {
+      if (!watched.has(cameraId)) return null;
+      return (await (await getEngine()).ask({ zoom: cameraId, box })).photo ?? null;
+    },
+
+    /** Goes on with the cameras an admin chose before the program was closed; begins and ends lessons. */
+    sync,
+
+    /** Recognises people on these cameras and no others. */
     async watch(cameras) {
-      const wanted = cameras.slice(0, CAMERAS_MAX);
-      for (const id of [...watched.keys()]) if (!wanted.some((c) => c.id === id)) stopCamera(id);
-      people.setCameras(wanted);
-      if (!wanted.length) return;
-      await getEngine();
-      for (const camera of wanted) {
-        if (watched.has(camera.id)) continue;
-        const w = { camera, state: "CONNECTING", tracks: createTracks(), latest: null, go: 0 };
-        watched.set(camera.id, w);
-        void connect(w);
-      }
+      people.setCameras(cameras.slice(0, CAMERAS_MAX));
+      await sync();
     },
 
     status: () => ({
       failed,
-      cameras: [...watched.values()].map(({ camera, state, quality, latest }) => ({ id: camera.id, name: camera.name, state, quality, took: latest?.took ?? null })),
+      cameras: [...watched.values()].filter((w) => w.everybody).map(({ camera, state, quality, latest }) => ({ id: camera.id, name: camera.name, state, quality, took: latest?.took ?? null })),
       waiting: people.waiting().length,
       score: people.score(),
       missed: people.missed(),
@@ -234,6 +268,7 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
 
     stop() {
       people.flush();
+      classes?.stop();
       for (const id of [...watched.keys()]) stopCamera(id);
       engine?.stop();
       engine = starting = null;

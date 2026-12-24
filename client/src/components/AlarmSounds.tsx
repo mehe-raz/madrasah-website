@@ -11,15 +11,17 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60))
 
 interface Props {
   sounds: AlarmSound[];
+  /** A ready call: its name, and what to read aloud. */
+  suggested?: { name: string; say: string } | null;
   onListen: (key: string) => void;
   /** After a change; the new sound's key when one was added. */
   onChange: (added?: string) => Promise<void>;
 }
 
-export function AlarmSounds({ sounds, onListen, onChange }: Props) {
+export function AlarmSounds({ sounds, suggested, onListen, onChange }: Props) {
   const { t, tr } = useLanguage();
   const c = t.cameras;
-  const [name, setName] = useState("");
+  const [name, setName] = useState(suggested?.name ?? "");
   const [ready, setReady] = useState<{ sound: AudioBuffer; from: number; bytes: Uint8Array; url: string } | null>(null);
   const [left, setLeft] = useState<number | null>(null); // seconds, while recording
   const [busy, setBusy] = useState(false);
@@ -107,6 +109,11 @@ export function AlarmSounds({ sounds, onListen, onChange }: Props) {
     <Card>
       <h3 className="page-header__title">{c.soundTitle}</h3>
       <p className="page-subtitle">{tr("cameras.soundHint", { n: String(MAX_SECONDS) })}</p>
+      {suggested && (
+        <div className="alert alert--amber">
+          {c.callRead} <strong>{suggested.say}</strong>
+        </div>
+      )}
       <div className="form-grid">
         <Field label={c.soundName}>
           <Input value={name} maxLength={40} placeholder={c.soundNamePlaceholder} onChange={(e) => setName(e.target.value)} />

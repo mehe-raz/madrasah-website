@@ -1,6 +1,7 @@
 // docs/PEOPLE_RECOGNITION.md: recognising people with the cameras, a trial.
 // Works only in the Windows program; an admin sets it up, teachers check it.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ClassAttention } from "../components/ClassAttention";
 import { RecognitionAnswers } from "../components/RecognitionAnswers";
 import { RecognitionGroups } from "../components/RecognitionGroups";
 import { RecognitionLive } from "../components/RecognitionLive";
@@ -12,7 +13,7 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 import { canAccess } from "../lib/permissions";
 import { canRecognise, recognition } from "../lib/peopleRecognition";
-import type { RecognitionStatus } from "../lib/peopleRecognition";
+import type { RecognitionStatus, WatchedCamera } from "../lib/peopleRecognition";
 import type { Camera } from "../types";
 
 const STATUS_MS = 2000;
@@ -30,6 +31,7 @@ export function PeopleRecognition() {
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [chosen, setChosen] = useState<number[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<"people" | "classes">("people");
 
   const onError = useCallback(
     (err: unknown) => {
@@ -60,12 +62,14 @@ export function PeopleRecognition() {
   const watching = status?.cameras.map((c) => c.id) ?? [];
   const ticked = chosen ?? watching;
 
+  const usable = useMemo<WatchedCamera[]>(() => cameras.map((c) => ({ id: c.id, name: c.name, deviceId: c.imouDeviceId ?? "", channel: c.imouChannelId || "0" })), [cameras]);
+
   const watch = async (ids: number[]) => {
     setBusy(true);
     setError("");
     try {
       await recognition.watch(
-        cameras.filter((c) => ids.includes(c.id)).map((c) => ({ id: c.id, name: c.name, deviceId: c.imouDeviceId ?? "", channel: c.imouChannelId || "0" }))
+        usable.filter((c) => ids.includes(c.id))
       );
       setChosen(null);
     } catch (err) {
@@ -99,6 +103,24 @@ export function PeopleRecognition() {
       {here && !status && !error && <p className="page-subtitle">{t.common.loading}</p>}
 
       {here && status && (
+        <div className="people-cameras class-tabs">
+          {(["people", "classes"] as const).map((key) => (
+            <Button
+              key={key}
+              variant={tab === key ? "sky" : "outline"}
+              aria-pressed={tab === key}
+              onClick={() => {
+                setError("");
+                setTab(key);
+              }}
+            >
+              {t.classAttention.tabs[key]}
+            </Button>
+          ))}
+        </div>
+      )}
+      {here && status && tab === "classes" && <ClassAttention cameras={usable} isAdmin={isAdmin} onError={onError} />}
+      {here && status && tab === "people" && (
         <div className="people-page">
           {isAdmin && (
             <Card>

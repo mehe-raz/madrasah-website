@@ -4,7 +4,7 @@
  */
 import * as ort from "./ort/ort.wasm.min.mjs";
 import { createHevcReader } from "./hevc.mjs";
-import { frontal, planes, readFaces, readPeople, sharpness, straighten, unit } from "./vision.mjs";
+import { frontal, headOf, planes, readFaces, readPeople, sharpness, straighten, unit } from "./vision.mjs";
 
 const { onVideo, onAsk, answer, readModel, seen, report } = window.engine;
 
@@ -12,6 +12,8 @@ const LONG_SIDE = 1280; // larger finds smaller faces, but takes longer
 const SMALLEST_FACE = 36; // pixels; below this a face is nobody's in particular
 const FACES_AT_ONCE = 12;
 const BODIES_AT_ONCE = 2; // the slow model: the others get their turn in the next pictures
+const SEAT_SIDE = 416; // a seat is looked at on its own, enlarged
+const SEAT_LARGER = 3;
 const PAUSE_MS = 250; // leaves the computer free for other work
 const MAX_WAITING = 30;
 const DAMAGED_MAX = 5; // pictures in a row that could not be read
@@ -117,8 +119,34 @@ async function analyse(picture, width, height, turn = 0) {
   return people;
 }
 
+/** One place in the picture, from the camera's full size, as large as the models like it. */
+function enlarge(picture, { x, y, w, h }, side, most) {
+  const k = Math.min(most, side / Math.max(w, h));
+  const c = canvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+  const p = pen(c);
+  p.imageSmoothingQuality = "high";
+  p.drawImage(picture, x, y, w, h, 0, 0, c.width, c.height);
+  return { c, k };
+}
+
+/** A place given in parts of the picture (0 to 1), somewhat larger, but inside of it. */
+function place(box, width, height, k = 1) {
+  const b = around({ x: box.x * width, y: box.y * height, w: box.w * width, h: box.h * height }, k);
+  const [x, y] = [Math.max(0, b.x), Math.max(0, b.y)];
+  return { x, y, w: Math.min(width, b.x + b.w) - x, h: Math.min(height, b.y + b.h) - y };
+}
+
+/** Who sits there, and where does the head point (attention.js)? */
+async function lookAtSeat(picture, width, height, { id, box }) {
+  const { c, k } = enlarge(picture, place(box, width, height), SEAT_SIDE, SEAT_LARGER);
+  const face = (await findFaces(c, c.width, c.height)).sort((a, b) => b.box.w - a.box.w)[0];
+  const present = Boolean(face) || (await findPeople(c, c.width, c.height)).some((p) => p.box.h >= c.height * 0.35);
+  return { id, present, face: face ? { ...headOf(face.points), width: Math.round(face.box.w / k) } : null, crop: await cut(picture, place(box, width, height, 1.3), 480) };
+}
+
 // ── The cameras' video ────────────────────────────────────────────────────────
 
+const wishes = new Map(); // id -> { everybody: recognise people, seats: [{ id, box }] }
 const cameras = new Map(); // id -> { decoder, frame, needKey, turn } or { reader, key, frame, damaged, turn }
 
 function forget(id) {
@@ -162,6 +190,7 @@ async function newest(id, camera) {
 }
 
 onVideo(async (id, message) => {
+  if (message.wishes) return void wishes.set(id, message.wishes);
   if (message.codec) {
     forget(id);
     const config = { codec: message.codec, optimizeForLatency: true };
@@ -200,9 +229,12 @@ async function look() {
     camera.frame = null;
     const [width, height] = [frame.displayWidth, frame.displayHeight];
     try {
-      const people = await analyse(frame, width, height, camera.turn++);
+      const { everybody = true, seats = [] } = wishes.get(id) ?? {};
+      const people = everybody ? await analyse(frame, width, height, camera.turn++) : [];
+      const looks = [];
+      for (const seat of seats) looks.push(await lookAtSeat(frame, width, height, seat));
       const picture = await cut(frame, { x: 0, y: 0, w: width, h: height }, 960);
-      seen(id, { width, height, people, picture, took: Math.round(performance.now() - start) });
+      seen(id, { width, height, people, seats: looks, picture, took: Math.round(performance.now() - start) });
     } finally {
       frame.close();
     }
@@ -226,6 +258,13 @@ let last = Promise.resolve();
 onAsk((askId, from) => {
   last = last.then(async () => {
     try {
+      if (from.zoom) {
+        const part = await nextFrame(from.zoom);
+        if (!part) return answer(askId, { error: "NO_PICTURE" });
+        const { c } = enlarge(part, place(from.box, part.width, part.height), 1280, 6);
+        part.close();
+        return answer(askId, { photo: await cut(c, { x: 0, y: 0, w: c.width, h: c.height }, 1280) });
+      }
       const photo = typeof from === "number" ? await nextFrame(from) : await createImageBitmap(new Blob([from]));
       if (!photo) return answer(askId, { error: "NO_PICTURE" });
       const { width, height } = photo;

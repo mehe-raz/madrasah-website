@@ -110,6 +110,23 @@ export function frontal([right, left, nose]) {
   return Math.min(toRight, toLeft) / Math.max(toRight, toLeft, 1e-6);
 }
 
+/**
+ * Where the head points, from the same five points: yaw + is towards the right
+ * of the picture (about 0.6 times the tangent of the angle), pitch is where the
+ * nose is between the eyes (0) and the mouth (1), smaller when the head is raised.
+ * Only the difference to how the same person usually sits means something.
+ */
+export function headOf([right, left, nose, mouthRight, mouthLeft]) {
+  const eye = [left[0] - right[0], left[1] - right[1]];
+  const apart = Math.max(Math.hypot(...eye), 1e-6);
+  const [ux, uy] = eye.map((v) => v / apart);
+  const from = [(left[0] + right[0]) / 2, (left[1] + right[1]) / 2];
+  const along = ([x, y]) => (x - from[0]) * ux + (y - from[1]) * uy;
+  const down = ([x, y]) => (y - from[1]) * ux - (x - from[0]) * uy;
+  const mouth = down([(mouthRight[0] + mouthLeft[0]) / 2, (mouthRight[1] + mouthLeft[1]) / 2]);
+  return { yaw: along(nose) / apart, pitch: down(nose) / Math.max(mouth, 1e-6) };
+}
+
 /** How much fine detail a square picture has: small and blurred ones have little. */
 export function sharpness(rgba, side) {
   const grey = (x, y) => {

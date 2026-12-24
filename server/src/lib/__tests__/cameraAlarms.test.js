@@ -39,7 +39,8 @@ describe("camera alarm time", () => {
   it("checks what the form sends", () => {
     const body = { cameraId: 2, atTime: "08:00", days: [5, 0, 5], seconds: 10 };
     expect(cameraAlarmSchema.parse(body)).toMatchObject({ days: "0,5", active: true, skipHolidays: false, pauseFrom: "" });
-    for (const bad of [{ atTime: "24:00" }, { days: [7] }, { seconds: 301 }, { sound: "s0" }, { sound: "../x" }, { playOn: "phone" }, { pauseTo: "2026-12-24" }, { pauseFrom: "2026-12-24", pauseTo: "2026-12-01" }]) {
+    expect(cameraAlarmSchema.parse({ ...body, collect: "both", collectCameraId: 1 })).toMatchObject({ collect: "both", collectMinutes: 30, collectCameraId: 1 });
+    for (const bad of [{ atTime: "24:00" }, { days: [7] }, { seconds: 301 }, { sound: "s0" }, { sound: "../x" }, { playOn: "phone" }, { pauseTo: "2026-12-24" }, { collect: "late" }, { collect: "faces", collectCameraId: 1 }, { collect: "study", collectCameraId: 1, collectMinutes: 1 }, { pauseFrom: "2026-12-24", pauseTo: "2026-12-01" }]) {
       expect(cameraAlarmSchema.safeParse({ ...body, ...bad }).success).toBe(false);
     }
   });

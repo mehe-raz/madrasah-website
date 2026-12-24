@@ -402,6 +402,15 @@ img {
 }
 
 /* Recognising people (docs/PEOPLE_RECOGNITION.md) */
+.class-tabs { margin: 0 0 16px; }
+.class-seats { margin: 12px 0; }
+.class-seats canvas { display: block; width: 100%; border-radius: 10px; background: #0a0a0a; cursor: crosshair; touch-action: none; }
+.class-clip { display: grid; gap: 12px; padding: 16px; }
+.class-clip img { width: 100%; max-height: 55vh; object-fit: contain; border-radius: 10px; background: #0a0a0a; }
+.class-now { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
+.class-now__seat { display: grid; gap: 2px; padding: 8px 10px; text-align: left; font: inherit; font-size: 12px; color: var(--color-text); background: none; border: 1px solid var(--color-border); border-left: 4px solid #94a3b8; border-radius: 10px; cursor: pointer; }
+.class-now__seat--book, .class-now__seat--sat { border-left-color: #047857; }
+.class-now__seat--away, .class-now__seat--up, .class-now__seat--gone, .class-now__seat--notYet { border-left-color: #b45309; }
 .people-page { display: grid; gap: 16px; }
 .people-live { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); margin-bottom: 0; }
 .people-error { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; font-size: 13px; color: #be123c; background: #ffe4e6; }
