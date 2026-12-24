@@ -110,6 +110,19 @@ export function frontal([right, left, nose]) {
   return Math.min(toRight, toLeft) / Math.max(toRight, toLeft, 1e-6);
 }
 
+/** How much fine detail a square picture has: small and blurred ones have little. */
+export function sharpness(rgba, side) {
+  const grey = (x, y) => {
+    const i = (y * side + x) * 4;
+    return (rgba[i] + rgba[i + 1] * 2 + rgba[i + 2]) / 4;
+  };
+  let sum = 0;
+  // Not the corners: that is the wall behind.
+  const [from, to] = [Math.round(side * 0.2), Math.round(side * 0.8)];
+  for (let y = from; y < to; y++) for (let x = from; x < to; x++) sum += Math.abs(4 * grey(x, y) - grey(x - 1, y) - grey(x + 1, y) - grey(x, y - 1) - grey(x, y + 1));
+  return sum / (to - from) ** 2;
+}
+
 /** RGBA to the models' order: all of one colour, then the next. */
 export function planes(rgba, { bgr = false, mean = [0, 0, 0], std = [1, 1, 1] } = {}) {
   const n = rgba.length / 4;

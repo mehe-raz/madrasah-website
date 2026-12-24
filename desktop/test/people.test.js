@@ -123,17 +123,31 @@ test("learns only what a teacher confirmed", () => {
 });
 
 test("numbers for people without a name: when in doubt, a new one", () => {
-  const { chooseGroup, isNewSide } = require("../src/people/groups");
+  const { chooseGroup, placeFor, sameClothes } = require("../src/people/groups");
   const looks = [face(0.9, 0), face(0.9, 0.1), face(0.88, 0)];
   const groups = [{ id: "1", faces: [face(1, 0)] }, { id: "2", faces: [face(0, 1)] }];
   assert.equal(chooseGroup(looks.slice(0, 2), groups, new Set()), null, "seen too shortly");
-  assert.equal(chooseGroup(looks, groups, new Set()), "1");
-  assert.equal(chooseGroup(looks, groups, new Set(["1"])), "new", "person 1 is standing next to them");
-  assert.equal(chooseGroup(looks, [...groups, { id: "3", faces: [face(0.98, 0)] }], new Set()), "new", "two fit");
-  assert.equal(chooseGroup([face(0.4, 0), face(0.4, 0), face(0.4, 0)], groups, new Set()), "new");
-  assert.equal(isNewSide([face(1, 0)], face(0.95, 0)), false, "the same side again");
-  assert.equal(isNewSide([face(1, 0)], face(0.6, 0)), true);
-  assert.equal(isNewSide([face(1, 0)], face(0.1, 0)), false, "somebody else");
+  assert.equal(chooseGroup(looks, groups, new Set()).id, "1");
+  assert.equal(chooseGroup(looks, groups, new Set(["1"])).id, "new", "person 1 is standing next to them");
+  assert.equal(chooseGroup(looks, [...groups, { id: "3", faces: [face(0.98, 0)] }], new Set()).id, "new", "two fit");
+  assert.equal(chooseGroup([face(0.4, 0), face(0.4, 0), face(0.4, 0)], groups, new Set()).id, "new");
+
+  const kept = (a, b, quality) => ({ numbers: face(a, b), quality });
+  assert.equal(placeFor([], kept(1, 0, 1)), "add");
+  assert.equal(placeFor([kept(1, 0, 10)], kept(0.95, 0, 11)), null, "the same side again");
+  assert.equal(placeFor([kept(0.6, 0, 10), kept(1, 0, 10)], kept(0.95, 0, 20)), 1, "a clearer picture of that side");
+  assert.equal(placeFor([kept(1, 0, 10)], kept(0.6, 0, 1)), "add", "a new side");
+  assert.equal(placeFor([kept(1, 0, 10)], kept(0.1, 0, 99)), null, "somebody else");
+  const full = [kept(1, 0, 5), kept(0.99, 0, 3), ...Array.from({ length: 8 }, (_, i) => kept(Math.cos(i / 2 + 0.6), Math.sin(i / 2 + 0.6) * 0.9, 9))];
+  assert.equal(placeFor(full, { numbers: [0.6, 0, -0.8], quality: 9 }), 1, "all places taken: the worse of two alike goes");
+
+  // Clothes: only a question, and none where many wear the same.
+  const dressed = (id, a, b, more) => ({ id, day: "d", bodies: [face(a, b)], beside: [], ...more });
+  const fits = (n, v = 0.3) => Array.from({ length: n }, () => Array(n).fill(v));
+  assert.deepEqual(sameClothes([dressed("1", 1, 0), dressed("2", 0.95, 0), dressed("3", 0, 1)], fits(3)), [[1], [0], []]);
+  assert.deepEqual(sameClothes([dressed("1", 1, 0, { beside: ["2"] }), dressed("2", 1, 0)], fits(2)), [[], []], "both in one picture");
+  assert.deepEqual(sameClothes([dressed("1", 1, 0), dressed("2", 1, 0)], fits(2, 0.05)), [[], []], "clearly another face");
+  assert.deepEqual(sameClothes(["1", "2", "3", "4"].map((id) => dressed(id, 1, 0)), fits(4)), [[], [], [], []], "a uniform");
 });
 
 test("a day of numbers, sorted by a teacher", () => {
@@ -191,6 +205,80 @@ test("a day of numbers, sorted by a teacher", () => {
   time += 86_400_000;
   assert.equal(again.groups().length, 0, "nobody named them for two days");
   assert.equal(fs.readdirSync(folder).filter((f) => f.endsWith(".photo")).length, 3, "only Rahim's");
+});
+
+test("the book of decisions: why, and what kind of mistake", () => {
+  const { whyWrongName, whyMissed, whySplit, whyMixed, tryLimits } = require("../src/people/why");
+  const name = { level: "sure", by: "face", face: 0.6, total: 0.6, lead: 0.3, looks: 4, width: 90, sharp: 10 };
+  assert.equal(whyWrongName({ ...name, by: "body" }, null, []), "CLOTHES");
+  assert.equal(whyWrongName({ ...name, width: 40 }, null, []), "SMALL_FACE");
+  assert.equal(whyWrongName({ ...name, face: 0.47, total: 0.51 }, null, []), "CLOTHES", "only sure because of the clothes");
+  assert.equal(whyWrongName(name, { face: 0.5, photos: 5 }, []), "LOOK_ALIKE");
+  assert.equal(whyWrongName(name, { face: 0.2, photos: 5 }, []), "NO_SIDE");
+  assert.equal(whyWrongName(name, null, []), "TOO_LOOSE");
+  assert.equal(whyWrongName({ ...name, face: 0.96, total: 0.96 }, null, []), "LOOK_ALIKE", "no limit would help");
+  const usual = Array.from({ length: 10 }, () => ({ right: true, sharp: 30 }));
+  assert.equal(whyWrongName(name, null, usual), "SMALL_FACE", "far less sharp than usual");
+  assert.equal(whyMissed({ face: 0.33, lead: 0.2, first: true }, []), "TOO_STRICT");
+  assert.equal(whyMissed({ face: 0.4, lead: 0.01, first: true }, []), "LOOK_ALIKE");
+  assert.equal(whyMissed({ face: 0.1, lead: 0.1, first: true }, []), "NO_SIDE");
+  assert.equal(whySplit({ fit: 0.45 }, []), "CAREFUL");
+  assert.equal(whyMixed([{ fit: 0.3 }]), "FOLLOWED");
+
+  const said = (face, right) => ({ kind: "name", by: "face", face, total: face, lead: 0.3, looks: 3, right });
+  const log = [said(0.7, true), said(0.4, false), said(0.52, false), { ...said(0.34, false), kind: "missed", first: true }];
+  const { enough, steps } = tryLimits(log);
+  assert.equal(enough, false);
+  assert.deepEqual(steps.map((s) => [s.strict, s.right, s.wrong, s.sureWrong, s.unnamed]), [[-0.05, 2, 2, 1, 0], [0, 1, 2, 1, 1], [0.05, 1, 1, 0, 2], [0.1, 1, 1, 0, 2]]);
+});
+
+test("the book is filled by the answers, forgets, and moves the limits", () => {
+  let time = Date.parse("2026-12-24T08:00:00");
+  const folder = newFolder();
+  const store = createPeopleStore(folder, locked, () => time);
+  const [a, b] = [store.save({ ...student, name: "Ali" }, "Admin"), store.save({ ...student, refId: 8, name: "Bilal" }, "Admin")];
+  store.addPhoto(b, { photo: Buffer.from("p"), face: face(0.85, 0) });
+  const more = { lead: 0.2, looks: 3, width: 90, sharp: 10, second: { id: b, face: 0.4 } };
+  store.wait(found(a, { ...more, face: 0.6 }));
+  assert.deepEqual(store.waiting()[0].second, { name: "Bilal", face: 0.4 });
+  store.answer(store.waiting()[0].id, b);
+  let book = store.log();
+  assert.deepEqual([book.entries[0].who, book.entries[0].real, book.entries[0].right, book.entries[0].cause], ["Ali", "Bilal", false, "LOOK_ALIKE"]);
+  assert.equal(JSON.stringify(book).includes("crop"), false);
+  assert.throws(() => store.setStrict(0.05), /FEW_ANSWERS/);
+
+  // One person with two numbers, and a picture of somebody else.
+  const camera = { id: 2, name: "Class" };
+  const side = (x, y) => ({ numbers: face(x, y), crop: Buffer.from("c") });
+  time += 1000;
+  const one = store.newGroup(camera);
+  store.addSide(one, side(0.1, 0.9));
+  time += 1000;
+  const two = store.newGroup(camera, { why: { id: "new", fit: 0.45, to: one, second: null }, near: [{ id: b, face: 0.34, total: 0.34, lead: 0.2, looks: 3 }], width: 90 });
+  store.addSide(two, side(0.6, 0.3));
+  assert.equal(store.groups()[1].why.number, 1);
+  store.joinGroups(two, one);
+  store.groups();
+  const [f1, f2] = store.groups()[0].faces;
+  store.nameGroup(two, b, [f1], [f2]);
+  book = store.log();
+  assert.deepEqual(book.entries.map((e) => [e.kind, e.cause]), [["number", "LOOK_ALIKE"], ["missed", "NO_SIDE"], ["split", "CAREFUL"], ["name", "LOOK_ALIKE"]]);
+  assert.deepEqual(book.causes[0], { cause: "LOOK_ALIKE", count: 2 });
+  assert.deepEqual(book.cameras.map((c) => c.wrong), [3, 1]);
+
+  for (let i = 0; i < 20; i++) {
+    store.wait(found(a, more));
+    store.answer(store.waiting()[0].id, a);
+  }
+  store.setStrict(0.1);
+  assert.equal(createPeopleStore(folder, locked, () => time).strict(), 0.1);
+  assert.throws(() => store.setStrict(-1), /BAD_REQUEST/);
+
+  store.remove(b);
+  assert.equal(JSON.stringify(store.log()).includes("Bilal"), false, "somebody deleted is not in the book either");
+  time += 31 * 86_400_000;
+  store.forgetOld();
+  assert.equal(store.log().total, 0);
 });
 
 test("from the camera's video to the teacher's answer", async () => {
@@ -257,6 +345,7 @@ test("from the camera's video to the teacher's answer", async () => {
   for (let i = 0; i < 3; i++) see(face(0.1, 0.9));
   for (let i = 0; i < 3; i++) see(face(0.95, 0));
   assert.deepEqual(people.groups().map((g) => [g.number, g.faces.length]), [[1, 1]]);
+  assert.deepEqual([people.groups()[0].why.width, people.log().entries[0].looks], [60, 2]);
   people.setCollecting(false);
   assert.deepEqual([recognition.status().groups, recognition.status().collecting], [1, null]);
 
@@ -277,7 +366,7 @@ test("a teacher may only look and answer", async () => {
   };
   const desk = createDesk({ people, recognition, askSite, now: () => time });
   assert.ok((await desk("waiting", [])).ok);
-  for (const [what, args] of [["list", []], ["save", [student]], ["watch", [[]]], ["collect", [true]], ["remove", ["x"]]]) assert.deepEqual(await desk(what, args), { error: "NOT_ALLOWED" });
+  for (const [what, args] of [["list", []], ["save", [student]], ["watch", [[]]], ["collect", [true]], ["setStrict", [0.05]], ["remove", ["x"]]]) assert.deepEqual(await desk(what, args), { error: "NOT_ALLOWED" });
 
   role = "Admin";
   desk.newLogin();
@@ -297,7 +386,7 @@ test("a teacher may only look and answer", async () => {
 });
 
 test("reads the models' answers", async () => {
-  const { straighten, readFaces, planes, unit, frontal } = await import("../src/people/vision.mjs");
+  const { straighten, readFaces, planes, unit, frontal, sharpness } = await import("../src/people/vision.mjs");
   // A face twice as large and moved comes to the expected place.
   const wanted = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
   const points = wanted.map(([x, y]) => [x * 2 + 30, y * 2 - 10]);
@@ -307,6 +396,9 @@ test("reads the models' answers", async () => {
     assert.ok(Math.abs(b * x + d * y + f - wanted[i][1]) < 0.01);
   });
   assert.ok(frontal([[0, 0], [10, 0], [5, 5]]) === 1 && frontal([[0, 0], [10, 0], [1, 5]]) < 0.6);
+
+  const board = (size) => new Uint8ClampedArray(20 * 20 * 4).map((_, i) => (((((i >> 2) % 20) / size) | 0) % 2 ? 200 : 0));
+  assert.ok(sharpness(board(1), 20) > sharpness(board(4), 20) && sharpness(board(20), 20) === 0);
 
   const empty = (s, k) => ({ data: new Float32Array((64 / s) ** 2 * k) });
   const out = {};

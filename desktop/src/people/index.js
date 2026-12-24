@@ -5,7 +5,7 @@
  */
 const { createLocalCameras } = require("../localCameras");
 const { chooseGroup, isGoodFace } = require("./groups");
-const { createTracks, decide, learnHeight, stance, bestLike } = require("./match");
+const { compare, createTracks, decide, learnHeight, stance, bestLike } = require("./match");
 
 const AGAIN_MS = 15_000; // a camera that went away
 const CHECKED_MS = 30 * 60_000; // after a teacher's answer, do not ask about the same person at once
@@ -100,7 +100,7 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
     const result = w.tracks.see(found, known, now(), (f) => {
       const s = heightOf && stance(f, height);
       return s ? heightOf(s) : null;
-    });
+    }, people.strict());
     w.latest = {
       at: now(),
       width,
@@ -113,7 +113,7 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
         who: who && { name: names.get(who.id), level: who.level, by: who.by, face: who.face },
       })),
     };
-    if (people.collecting()) giveNumbers(result, w.camera);
+    if (people.collecting()) giveNumbers(result, w.camera, known);
     for (const r of result) {
       const { who, track } = r;
       if (!who) continue; // a stranger: nothing is kept, unless an admin is collecting
@@ -123,25 +123,34 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
       const look = track.looks[0];
       const crop = look?.crop ?? track.crop;
       if (!crop) continue;
-      people.wait({ ...who, personId: who.id, camera: { id, name: w.camera.name }, crop, numbers: look?.numbers ?? null, body: track.body, stance: stance(r, height) });
+      people.wait({ ...who, personId: who.id, camera: { id, name: w.camera.name }, crop, numbers: look?.numbers ?? null, width: look?.width ?? null, sharp: look?.sharp ?? null, body: track.body, stance: stance(r, height) });
     }
   }
 
   /** Everybody without a name gets a number, and each new side of the face is kept. */
-  function giveNumbers(result, camera) {
+  function giveNumbers(result, camera, known) {
     const strangers = result.filter((r) => !r.who && isGoodFace(r.face));
     const busy = new Set(result.map((r) => r.track.group).filter(Boolean));
-    for (const { track, face } of strangers) {
-      track.group ??= pickNumber(track, camera, busy);
+    for (const { track, face, body } of strangers) {
+      track.group ??= pickNumber(track, camera, busy, known);
       if (!track.group) continue;
       busy.add(track.group);
-      if (!people.addSide(track.group, face)) track.group = null; // named or deleted meanwhile
+      if (!people.addSide(track.group, face, { body, beside: [...busy] })) track.group = null; // named or deleted meanwhile
     }
   }
 
-  function pickNumber(track, camera, busy) {
-    const choice = chooseGroup(track.looks.map((l) => l.numbers), people.groupFaces(), busy);
-    return choice === "new" ? people.newGroup({ id: camera.id, name: camera.name }) : choice;
+  function pickNumber(track, camera, busy, known) {
+    const why = chooseGroup(track.looks.map((l) => l.numbers), people.groupFaces(), busy);
+    if (!why) return null;
+    if (why.id !== "new") {
+      people.cameBack(why.id, why.fit);
+      return why.id;
+    }
+    // Should they have been named? Kept until somebody says who it is.
+    const fits = compare(track, known).filter((p) => p.face !== null);
+    const near = fits.slice(0, 3).map(({ id, face, total }, i) => ({ id, face, total, lead: i ? null : total - (fits[1]?.total ?? 0), looks: track.looks.length }));
+    const { width, sharp } = track.looks[0];
+    return people.newGroup({ id: camera.id, name: camera.name }, { why, near, width, sharp });
   }
 
   const stopCamera = (id) => {
@@ -180,6 +189,7 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
       waiting: people.waiting().length,
       score: people.score(),
       missed: people.missed(),
+      decisions: people.lastDecision(),
       collecting: people.collecting(),
       groups: people.groupCount(),
     }),

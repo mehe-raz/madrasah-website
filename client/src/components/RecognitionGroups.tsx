@@ -6,6 +6,7 @@ import { Button, Card, Field, Input, Select } from "./ui";
 import { useLanguage } from "../context/AppSettingsContext";
 import { useAuth } from "../context/AuthContext";
 import { canAccess } from "../lib/permissions";
+import { useDecisionWords } from "../lib/decisionWords";
 import { recognition } from "../lib/peopleRecognition";
 import { usePersonChoices } from "../lib/usePersonChoices";
 import type { PersonKind, RecognitionStatus, UnnamedPerson } from "../lib/peopleRecognition";
@@ -93,6 +94,7 @@ function NameForm({ onSave, known, onError }: { onSave: (who: Parameters<typeof 
 function Group({ group, groups, known, onChange, onError }: { group: UnnamedPerson; groups: UnnamedPerson[]; known: Known[]; onChange: () => void; onError: (err: unknown) => void }) {
   const { t, tr, lang } = useLanguage();
   const p = t.peopleRecognition;
+  const words = useDecisionWords();
   const [photos, setPhotos] = useState<{ id: string; photo: string }[]>([]);
   const [wrong, setWrong] = useState<string[]>([]);
   const [naming, setNaming] = useState(false);
@@ -111,6 +113,8 @@ function Group({ group, groups, known, onChange, onError }: { group: UnnamedPers
   }, [group.id, faces]);
 
   const right = photos.filter((x) => !wrong.includes(x.id)).map((x) => x.id);
+  const bad = photos.filter((x) => wrong.includes(x.id)).map((x) => x.id);
+  const reasons = words.group(group);
   const act = (work: Promise<unknown>) => void work.then(onChange).catch(onError);
   const time = (at: number) => new Date(at).toLocaleTimeString(lang === "bn" ? "bn-BD" : "en-GB", { timeStyle: "short" });
 
@@ -128,6 +132,11 @@ function Group({ group, groups, known, onChange, onError }: { group: UnnamedPers
           {t.common.delete}
         </Button>
       </div>
+      {reasons.length > 0 && (
+        <p className="people-why">
+          {p.book.because} {reasons.join(" ")}
+        </p>
+      )}
       <div className="people-photos">
         {photos.map(({ id, photo }) => {
           const off = wrong.includes(id);
@@ -148,7 +157,7 @@ function Group({ group, groups, known, onChange, onError }: { group: UnnamedPers
       {group.known && (
         <div className="people-person__add">
           <span>{tr("peopleRecognition.perhapsKnown", { name: group.known.name })}</span>
-          <Button variant="sky" disabled={right.length === 0} onClick={() => act(recognition.nameGroup(group.id, group.known!.id, right))}>
+          <Button variant="sky" disabled={right.length === 0} onClick={() => act(recognition.nameGroup(group.id, group.known!.id, right, bad))}>
             {p.yesSame}
           </Button>
         </div>
@@ -156,7 +165,7 @@ function Group({ group, groups, known, onChange, onError }: { group: UnnamedPers
       <div className="people-person__add">
         {group.same.map((s) => (
           <Button key={s.id} variant="sky" onClick={() => act(recognition.joinGroups(group.id, s.id))}>
-            {tr("peopleRecognition.perhapsSame", { n: String(s.number) })}
+            {tr(s.clothes ? "peopleRecognition.perhapsSameClothes" : "peopleRecognition.perhapsSame", { n: String(s.number) })}
           </Button>
         ))}
         {groups.length > 1 && (
@@ -172,7 +181,7 @@ function Group({ group, groups, known, onChange, onError }: { group: UnnamedPers
           </Select>
         )}
       </div>
-      {naming && <NameForm known={known} onError={onError} onSave={(who) => act(recognition.nameGroup(group.id, who, right))} />}
+      {naming && <NameForm known={known} onError={onError} onSave={(who) => act(recognition.nameGroup(group.id, who, right, bad))} />}
       <ConfirmModal
         open={removing}
         title={tr("peopleRecognition.number", { n: String(group.number) })}

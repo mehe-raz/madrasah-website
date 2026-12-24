@@ -56,10 +56,13 @@ function createDesk({ people, recognition, askSite, now = Date.now }) {
     groupPhotos: [TEACHERS, isId, (id) => people.groupPhotos(id).map((p) => ({ id: p.id, photo: jpeg(p.photo) }))],
     joinGroups: [TEACHERS, (id, other) => isId(id) && isId(other), (id, other) => people.joinGroups(id, other)],
     removeGroup: [TEACHERS, isId, (id) => people.removeGroup(id)],
-    nameGroup: [TEACHERS, (id, who, right) => isId(id) && (isId(who) || isPerson(who)) && Array.isArray(right) && right.every(isId), (id, who, right, user) => {
+    nameGroup: [TEACHERS, (id, who, right, wrong) => isId(id) && (isId(who) || isPerson(who)) && [right, wrong].every((list) => Array.isArray(list) && list.every(isId)), (id, who, right, wrong, user) => {
       if (!right.length) throw new Error("NO_PHOTO");
-      people.nameGroup(id, isId(who) ? who : people.save({ ...who, id: undefined }, user.name), right);
+      people.nameGroup(id, isId(who) ? who : people.save({ ...who, id: undefined }, user.name), right, wrong);
     }],
+
+    log: [TEACHERS, always, () => people.log()],
+    setStrict: [ADMINS, Number.isFinite, (strict) => people.setStrict(strict)],
 
     watch: [ADMINS, (cameras) => Array.isArray(cameras) && cameras.every(isCamera), (cameras) =>
       recognition.watch(cameras.map(({ id, name, deviceId, channel }) => ({ id, name, deviceId, channel })))],

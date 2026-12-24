@@ -2,14 +2,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, Select } from "./ui";
 import { useLanguage } from "../context/AppSettingsContext";
+import { useDecisionWords } from "../lib/decisionWords";
 import { recognition } from "../lib/peopleRecognition";
 import type { RecognitionStatus, WaitingAnswer } from "../lib/peopleRecognition";
-
-const percent = (v: number | null) => (v === null ? "–" : String(Math.round(Math.max(v, 0) * 100)));
 
 export function RecognitionAnswers({ status, onError }: { status: RecognitionStatus; onError: (err: unknown) => void }) {
   const { t, tr, lang } = useLanguage();
   const p = t.peopleRecognition;
+  const words = useDecisionWords();
   const [answers, setAnswers] = useState<WaitingAnswer[]>([]);
   const [names, setNames] = useState<{ id: string; name: string; group: string }[]>([]);
   const [wrong, setWrong] = useState<string | null>(null);
@@ -57,14 +57,16 @@ export function RecognitionAnswers({ status, onError }: { status: RecognitionSta
             <div className="people-answer__text">
               <strong>{a.name}</strong>
               <span>{a.level === "sure" ? p.levelSure : p.levelMaybe}</span>
-              <span>{tr(a.by === "face" ? "peopleRecognition.byFace" : "peopleRecognition.byBody", { percent: percent(a.by === "face" ? a.face : a.clothes) })}</span>
-              {a.heightOff !== null && <span>{tr("peopleRecognition.heightOff", { cm: String(a.heightOff) })}</span>}
+              <span>
+                {p.book.because} {words.name(a).join(" ")}
+              </span>
               <span>
                 {a.camera.name}, {new Date(a.at).toLocaleString(lang === "bn" ? "bn-BD" : "en-GB", { dateStyle: "short", timeStyle: "short" })}
               </span>
             </div>
             {wrong === a.id ? (
               <div className="people-answer__actions">
+                <span>{p.whoReally}?</span>
                 <Select aria-label={p.whoReally} value={really} onChange={(e) => setReally(e.target.value)}>
                   <option value="">{p.nobodyOfThem}</option>
                   {names

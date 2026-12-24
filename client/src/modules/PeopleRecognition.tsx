@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RecognitionAnswers } from "../components/RecognitionAnswers";
 import { RecognitionGroups } from "../components/RecognitionGroups";
 import { RecognitionLive } from "../components/RecognitionLive";
+import { RecognitionLog } from "../components/RecognitionLog";
 import { RecognitionPeople } from "../components/RecognitionPeople";
 import { Button, Card } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
@@ -142,6 +143,7 @@ export function PeopleRecognition() {
 
           <RecognitionGroups status={status} isAdmin={isAdmin} onChange={load} onError={onError} />
           <RecognitionAnswers status={status} onError={onError} />
+          <RecognitionLog status={status} isAdmin={isAdmin} onError={onError} />
           {isAdmin && <RecognitionPeople status={status} onError={onError} />}
         </div>
       )}

@@ -48,21 +48,27 @@ function compare({ looks, body, height }, people) {
     .sort((a, b) => (b.total ?? -1) - (a.total ?? -1));
 }
 
+/** "sure", "maybe" or null. `strict` moves the limits, for the whole madrasah. */
+function levelOf({ face, total, lead, looks }, strict = 0) {
+  if (face < FACE_SAME + strict) return null;
+  if (total >= SURE.total + strict && lead >= SURE.lead && looks >= SURE.looks) return "sure";
+  return total >= MAYBE.total + strict && lead >= MAYBE.lead ? "maybe" : null;
+}
+
 /** { id, level: "sure" | "maybe", by: "face" | "body", ... } or null: nobody we know. */
-function decide(seen, people) {
+function decide(seen, people, strict = 0) {
   const all = compare(seen, people);
   const [first, second] = all;
-  if (first && first.total !== null && first.face >= FACE_SAME) {
-    const lead = first.total - (second?.total ?? 0);
-    if (first.total >= SURE.total && lead >= SURE.lead && seen.looks.length >= SURE.looks) return { ...first, level: "sure", by: "face" };
-    if (first.total >= MAYBE.total && lead >= MAYBE.lead) return { ...first, level: "maybe", by: "face" };
-    return null; // two people fit equally well: no guess
+  if (first && first.total !== null && first.face >= FACE_SAME + strict) {
+    const why = { looks: seen.looks.length, lead: first.total - (second?.total ?? 0), second: second?.face > 0 ? { id: second.id, face: second.face } : null };
+    const level = levelOf({ ...first, ...why }, strict);
+    return level && { ...first, ...why, level, by: "face" }; // null: two people fit equally well, no guess
   }
   // A clear face that fits nobody is a stranger, whatever the clothes.
   if (seen.looks.length) return null;
   const dressed = all.filter((p) => p.clothes !== null).sort((a, b) => b.clothes - a.clothes);
   if (dressed[0]?.clothes >= BODY.alone && dressed[0].clothes - (dressed[1]?.clothes ?? 0) >= BODY.lead) {
-    return { ...dressed[0], level: "maybe", by: "body" };
+    return { ...dressed[0], level: "maybe", by: "body", looks: 0, lead: null, second: null };
   }
   return null;
 }
@@ -74,7 +80,7 @@ function createTracks() {
 
   return {
     /** Adds one picture; the people in it, each with a `who` (see decide) or null. */
-    see(found, people, now, heightOf = () => null) {
+    see(found, people, now, heightOf = () => null, strict = 0) {
       tracks = tracks.filter((t) => now - t.at < FORGET_MS);
       const pairs = [];
       for (const f of found) for (const t of tracks) pairs.push({ f, t, fit: overlap(f.box, t.box) });
@@ -100,14 +106,14 @@ function createTracks() {
         t.height = heightOf(f) ?? t.height;
         if (f.face?.numbers) {
           const worth = f.face.box.w * f.face.front * f.face.score;
-          t.looks = [...t.looks, { numbers: f.face.numbers, worth, crop: f.face.crop }].sort((a, b) => b.worth - a.worth).slice(0, LOOKS_KEPT);
+          t.looks = [...t.looks, { numbers: f.face.numbers, worth, crop: f.face.crop, width: Math.round(f.face.box.w), sharp: f.face.sharp ?? null }].sort((a, b) => b.worth - a.worth).slice(0, LOOKS_KEPT);
         } else if (f.crop) t.crop = f.crop;
       }
       // Nobody can be in two places: the better match keeps the name.
       // Only those in this picture: who walked away must not hold on to a name.
       const named = new Set();
       const result = [...owner.values()]
-        .map((t) => ({ t, who: decide(t, people) }))
+        .map((t) => ({ t, who: decide(t, people, strict) }))
         .sort((a, b) => (b.who?.total ?? b.who?.clothes ?? -1) - (a.who?.total ?? a.who?.clothes ?? -1));
       for (const r of result) {
         if (r.who && named.has(r.who.id)) r.who = null;
@@ -150,4 +156,4 @@ function stance({ box, seated }, pictureHeight) {
   return { foot, tall: box.h / pictureHeight };
 }
 
-module.exports = { like, bestLike, compare, decide, createTracks, learnHeight, stance };
+module.exports = { FACE_SAME, levelOf, like, bestLike, compare, decide, createTracks, learnHeight, stance };

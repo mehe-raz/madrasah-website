@@ -23,6 +23,8 @@ export interface RecognitionStatus {
   collecting: { by: string; at: string } | null;
   /** Known people the program should have recognised and did not. */
   missed: number;
+  /** When the book of decisions last got something new. */
+  decisions: number;
   cameras: { id: number; name: string; state: WatchState; quality?: "hd" | "sd"; took: number | null }[];
   /** [right, wrong] */
   score: Record<MatchLevel, [number, number]>;
@@ -51,18 +53,52 @@ export interface EnrolledPerson {
   confirmed: number;
 }
 
-export interface WaitingAnswer {
-  id: string;
-  at: number;
-  personId: string;
-  name: string;
-  camera: { id: number; name: string };
+/** What the program measured when it said a name. */
+export interface Measured {
   level: MatchLevel;
   by: "face" | "body";
   face: number | null;
   clothes: number | null;
   heightOff: number | null;
+  looks: number | null;
+  /** The face's width in pixels. */
+  width: number | null;
+  /** Who fitted next best. */
+  second: { name: string; face: number } | null;
+}
+
+export interface WaitingAnswer extends Measured {
+  id: string;
+  at: number;
+  personId: string;
+  name: string;
+  camera: { id: number; name: string };
   crop: string;
+}
+
+export type MistakeCause = "SMALL_FACE" | "LOOK_ALIKE" | "NO_SIDE" | "CLOTHES" | "TOO_LOOSE" | "TOO_STRICT" | "CAREFUL" | "FOLLOWED";
+
+/** One line of the book of decisions (desktop/src/people/why.js). */
+export type Decision = {
+  at: number;
+  camera: { id: number; name: string };
+  right: boolean;
+  cause: MistakeCause | null;
+  who: string | null;
+  real: string | null;
+  numbers?: [number, number];
+  number?: number;
+  pictures?: number;
+  left?: number;
+  fit?: number | null;
+} & (({ kind: "name" } & Measured) | { kind: "missed" | "split" | "number"; face?: number | null; looks?: number | null; width?: number | null; second: Measured["second"] });
+
+export interface DecisionBook {
+  entries: Decision[];
+  total: number;
+  causes: { cause: MistakeCause; count: number }[];
+  cameras: { id: number; name: string; right: number; wrong: number }[];
+  limits: { now: number; answers: number; enough: boolean; steps: { strict: number; right: number; wrong: number; sureWrong: number; unnamed: number }[] };
 }
 
 /** "Person 7": seen by the cameras, not named yet. */
@@ -73,7 +109,12 @@ export interface UnnamedPerson {
   firstAt: number;
   lastAt: number;
   faces: string[];
-  same: { id: string; number: number; fit: number }[];
+  /** Perhaps the same person; `clothes`: today's clothes and build say so too. */
+  same: { id: string; number: number; fit: number; clothes: boolean }[];
+  /** Why a number of their own: how well the nearest number fitted. */
+  why: { fit: number | null; second: number | null; number: number | null; width: number | null } | null;
+  /** How often they came back and got this number again. */
+  back: { times: number; fit: number | null };
   known: { id: string; name: string; fit: number } | null;
 }
 
@@ -97,7 +138,7 @@ export interface AddedPhoto {
 type Answer = { ok: unknown } | { error: string } | null;
 export type PeopleBridge = (what: string, ...args: unknown[]) => Promise<Answer>;
 
-/** False in a browser, on a phone and in the Windows program before 1.2. */
+/** False in a browser, on a phone and in the Windows program before 1.2.1. */
 export const canRecognise = () => !!window.madrasahDesktop?.people;
 
 /** The error's message is a code: `peopleRecognition.errors` has words for it. */
@@ -122,8 +163,11 @@ export const recognition = {
   groupPhotos: (id: string) => ask<{ id: string; photo: string }[]>("groupPhotos", id),
   joinGroups: (id: string, otherId: string) => ask<null>("joinGroups", id, otherId),
   removeGroup: (id: string) => ask<null>("removeGroup", id),
-  /** Somebody enrolled already (their id) or somebody new; `right` are the good pictures. */
-  nameGroup: (id: string, who: string | NewPerson, right: string[]) => ask<null>("nameGroup", id, who, right),
+  /** Somebody enrolled already (their id) or somebody new; which pictures are right and which wrong. */
+  nameGroup: (id: string, who: string | NewPerson, right: string[], wrong: string[]) => ask<null>("nameGroup", id, who, right, wrong),
+  log: () => ask<DecisionBook>("log"),
+  /** One of the book's steps: the limits a little looser or stricter. */
+  setStrict: (strict: number) => ask<null>("setStrict", strict),
   list: () => ask<EnrolledPerson[]>("list"),
   save: (person: NewPerson) => ask<string>("save", person),
   remove: (id: string) => ask<null>("remove", id),

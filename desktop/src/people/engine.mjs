@@ -3,7 +3,7 @@
  * people in it and turns each into numbers. Knows no names and stores nothing.
  */
 import * as ort from "./ort/ort.wasm.min.mjs";
-import { frontal, planes, readFaces, readPeople, straighten, unit } from "./vision.mjs";
+import { frontal, planes, readFaces, readPeople, sharpness, straighten, unit } from "./vision.mjs";
 
 const { onVideo, onAsk, answer, readModel, seen, report } = window.engine;
 
@@ -60,8 +60,9 @@ async function faceNumbers(picture, points) {
   const c = canvas(112, 112);
   pen(c).setTransform(...straighten(points));
   pen(c).drawImage(picture, 0, 0);
-  const out = await run("faceNumbers", planes(pen(c).getImageData(0, 0, 112, 112).data), [1, 3, 112, 112]);
-  return unit(Object.values(out)[0].data);
+  const { data } = pen(c).getImageData(0, 0, 112, 112);
+  const out = await run("faceNumbers", planes(data), [1, 3, 112, 112]);
+  return { numbers: unit(Object.values(out)[0].data), sharp: sharpness(data, 112) };
 }
 
 async function bodyNumbers(picture, { x, y, w, h }) {
@@ -95,7 +96,7 @@ async function analyse(picture, width, height, turn = 0) {
     face.front = frontal(points);
     face.clear = box.w >= SMALLEST_FACE && i < FACES_AT_ONCE;
     if (face.clear) {
-      face.numbers = await faceNumbers(picture, points);
+      Object.assign(face, await faceNumbers(picture, points));
       face.crop = await cut(picture, around(box, 1.6), 200);
     }
     const centre = [box.x + box.w / 2, box.y + box.h / 2];
