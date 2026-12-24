@@ -111,12 +111,24 @@ const attendanceDeviceCreateSchema = z.object({
   name: z.string().trim().max(120).optional().default(""),
   location: z.string().trim().max(200).optional().default(""),
   protocol: z.enum(DEVICE_PROTOCOLS).optional().default("push_adms"),
+  testMode: z.boolean().optional().default(false),
 });
 
 const attendanceDeviceUpdateSchema = z.object({
   name: z.string().trim().max(120).optional(),
   location: z.string().trim().max(200).optional(),
   active: z.boolean().optional(),
+  testMode: z.boolean().optional(),
+});
+
+// Punches that did not come from the machine itself: its USB file, or a card
+// reader that types into the page.
+const devicePunchesSchema = z.object({
+  type: z.enum(["fingerprint", "card"]).optional().default("fingerprint"),
+  punches: z
+    .array(z.object({ identifier: z.string().trim().min(1).max(200), punchedAt: z.string().trim().max(25).optional() }))
+    .min(1)
+    .max(200),
 });
 
 module.exports = {
@@ -130,5 +142,6 @@ module.exports = {
   devicePunchSchema,
   attendanceDeviceCreateSchema,
   attendanceDeviceUpdateSchema,
+  devicePunchesSchema,
   DEVICE_PROTOCOLS,
 };

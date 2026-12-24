@@ -126,6 +126,8 @@ on attendance_devices ("deviceId");
 -- means). Idempotent add for existing tenant schemas; new schemas get it
 -- straight from the create table above.
 alter table attendance_devices add column if not exists protocol text not null default 'push_adms';
+-- A machine that is only being tried (in the shop): punches are shown, but make no attendance and no SMS.
+alter table attendance_devices add column if not exists "testMode" boolean not null default false;
 
 -- Raw punch events, one row per scan — never updated or deleted, kept as
 -- the audit trail behind the daily attendance.status summary above.

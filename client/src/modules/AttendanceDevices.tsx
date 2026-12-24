@@ -10,8 +10,11 @@ import { SkeletonCardList } from "../components/Skeleton";
 import { Button, Card, Field, Input, Select } from "../components/ui";
 import { useLanguage } from "../context/AppSettingsContext";
 import { KioskOptions } from "../components/KioskOptions";
+import { MachineLive } from "../components/MachineLive";
+import { MachineTry } from "../components/MachineTry";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
+import { forgetMachineSerial, machineSerial } from "../lib/machineApp";
 import { canAccess } from "../lib/permissions";
 import { C } from "../theme/colors";
 import type {
@@ -176,7 +179,9 @@ export function AttendanceDevices() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const [deviceId, setDeviceId] = useState("");
+  const [deviceId, setDeviceId] = useState(machineSerial);
+  const [testMode, setTestMode] = useState(true);
+  const [liveId, setLiveId] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
   const [protocol, setProtocol] = useState<AttendanceDeviceProtocol>("push_adms");
@@ -217,7 +222,10 @@ export function AttendanceDevices() {
         name: name.trim() || undefined,
         location: location.trim() || undefined,
         protocol,
+        testMode,
       });
+      setLiveId(res.id);
+      forgetMachineSerial();
       setSecret({ deviceId: res.deviceId, secretKey: res.secretKey, protocol, serverHost: res.serverHost });
       setDeviceId("");
       setName("");
@@ -235,6 +243,17 @@ export function AttendanceDevices() {
     setBusyId(device.id);
     try {
       await api.attendanceDevices.update(device.id, { active: !device.active });
+      load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleTest = async (device: AttendanceDevice) => {
+    if (device.testMode && !window.confirm(t.attendanceDevices.testEndConfirm)) return;
+    setBusyId(device.id);
+    try {
+      await api.attendanceDevices.update(device.id, { testMode: !device.testMode });
       load();
     } finally {
       setBusyId(null);
@@ -351,6 +370,8 @@ export function AttendanceDevices() {
         </Button>
       </div>
 
+      {canManage && <MachineTry registered={devices.map((d) => d.deviceId)} onAdd={setDeviceId} />}
+
       {canManage && (
         <Card className="class-post-form">
           <h3 className="page-header__title">{t.attendanceDevices.formTitle}</h3>
@@ -375,6 +396,10 @@ export function AttendanceDevices() {
               </Select>
             </Field>
           </div>
+          <label className="events-filter-toggle">
+            <input type="checkbox" checked={testMode} onChange={(e) => setTestMode(e.target.checked)} />
+            <span>{t.attendanceDevices.testLabel}</span>
+          </label>
           <Button variant="sky" solid onClick={create} disabled={creating}>
             {creating ? t.attendanceDevices.creating : t.attendanceDevices.create}
           </Button>
@@ -396,11 +421,12 @@ export function AttendanceDevices() {
               <div className="class-post__head">
                 <Badge label={d.active ? t.attendanceDevices.active : t.attendanceDevices.inactive} color={d.active ? C.emerald : C.slate} />
                 <Badge label={t.attendanceDevices.protocolLabels[d.protocol]} color={C.sky} />
+                {d.testMode && <Badge label={t.attendanceDevices.testBadge} color={C.amber} />}
                 <span className="class-post__meta">{d.deviceId}</span>
               </div>
               <div className="class-post__title">{d.name || t.attendanceDevices.unnamed}</div>
               {d.location && <div className="class-post__meta">{d.location}</div>}
-              {d.connection && (
+              {d.connection && liveId !== d.id && (
                 <div className="class-post__meta">
                   <Badge
                     label={
@@ -440,6 +466,12 @@ export function AttendanceDevices() {
                 )}
                 {canManage && (
                   <>
+                    <Button variant="sky" onClick={() => setLiveId(liveId === d.id ? null : d.id)}>
+                      {liveId === d.id ? t.attendanceDevices.liveHide : t.attendanceDevices.liveShow}
+                    </Button>
+                    <Button variant={d.testMode ? "emerald" : "outline"} disabled={busyId === d.id} onClick={() => toggleTest(d)}>
+                      {d.testMode ? t.attendanceDevices.testEnd : t.attendanceDevices.testStart}
+                    </Button>
                     <Button variant="outline" onClick={() => showKioskLink(d)}>
                       {t.attendanceDevices.kioskLink}
                     </Button>
@@ -463,6 +495,7 @@ export function AttendanceDevices() {
                   </Button>
                 )}
               </div>
+              {canManage && liveId === d.id && <MachineLive device={d} />}
               {canManage && <KioskOptions device={d} />}
               {kiosk?.id === d.id && <div className="ds-readonly ds-readonly--mono">{kiosk.text}</div>}
               {openCmdId === d.id && (

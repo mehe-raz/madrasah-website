@@ -81,6 +81,22 @@
             </intent-filter>
         </activity>
 
+        <!-- ফিঙ্গারপ্রিন্ট মেশিন ফোন দিয়ে পরীক্ষা: সাইটের হাজিরা ডিভাইস পাতার বোতাম এটা খোলে -->
+        <activity
+            android:name=".MachineActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="madrasahmachine" android:host="machine" />
+            </intent-filter>
+        </activity>
+
         <!-- বাদ দেওয়া যাবে না: LauncherActivity সাইট খোলার পর এই activity চালু/বন্ধ করে;
              manifest-এ না থাকলে Android IllegalArgumentException দেয় ও অ্যাপ ক্র্যাশ করে। -->
         <activity

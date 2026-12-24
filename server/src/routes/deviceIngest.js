@@ -44,7 +44,8 @@
 // ============================================================================
 
 const express = require("express");
-const { clientLimiter } = require("../lib/clientIp");
+const { clientLimiter, clientKey } = require("../lib/clientIp");
+const { noteRefused, noteAccepted } = require("../lib/deviceContacts");
 const pg = require("../pg");
 const db = require("../db");
 const tenantContext = require("../tenantContext");
@@ -113,18 +114,24 @@ function extractCommKey(req) {
 async function authenticateIngestRequest(req) {
   const deviceId = extractDeviceId(req);
   if (!deviceId) return null;
+  const refuse = (why) => {
+    noteRefused(deviceId, clientKey(req), why);
+    return null;
+  };
 
   const entry = await registryDb.getDeviceRegistryEntry(deviceId);
-  if (!entry || !entry.active) return null;
+  if (!entry) return refuse("UNKNOWN");
+  if (!entry.active) return refuse("OFF");
   if (!SAFE_SCHEMA_NAME.test(entry.schema_name || "")) return null;
 
   const commKey = extractCommKey(req);
   const serialOnly = !commKey && entry.protocol === "push_adms" && SERIAL_RE.test(entry.device_id);
-  if (!serialOnly && commKey !== entry.secret_or_comm_key) return null;
+  if (!serialOnly && commKey !== entry.secret_or_comm_key) return refuse("KEY");
 
   const institution = await registryDb.getInstitutionById(entry.institution_id);
   if (!institution || !registryDb.isAccessAllowed(institution)) return null;
 
+  noteAccepted(deviceId);
   return { entry, institution };
 }
 
@@ -164,12 +171,18 @@ async function lookupTenantDevice(deviceId) {
 }
 
 // ---------------------------------------------------------------------------
-// GET /iclock/cdata — device "check-in"/handshake. Doesn't touch tenant
-// data, so no auth/tenant-routing needed — just acknowledges so the device
+// GET /iclock/cdata — device "check-in"/handshake. Answered to everybody (who
+// it was is only noted, for the devices page), so the device
 // moves on to pushing ATTLOG data, copied verbatim from
 // hardware-bridge/index.js's version (same UNVERIFIED caveat applies).
 // ---------------------------------------------------------------------------
-router.get("/cdata", (req, res) => {
+router.get("/cdata", async (req, res) => {
+  try {
+    const auth = await authenticateIngestRequest(req);
+    if (auth) await withDeviceTenant(auth, () => touchDeviceSeen(auth.entry.device_id));
+  } catch (err) {
+    console.error("[device-ingest] handshake not noted:", err.message);
+  }
   const sn = req.query.SN || req.query.sn || "unknown";
   res.type("text/plain").send(
     [

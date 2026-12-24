@@ -1006,6 +1006,8 @@ export interface AttendanceDevice {
   location: string | null;
   active: boolean;
   protocol: AttendanceDeviceProtocol;
+  /** Only being tried: punches make no attendance and no SMS. */
+  testMode?: boolean;
   createdAt: string;
   // docs/GATE_ACCESS_PLAN.md, ভাগ ৫ — only on GET /attendance-devices.
   lastSeenAt?: string | null;
@@ -1016,6 +1018,18 @@ export interface AttendanceDevice {
 }
 
 export type DeviceConnection = "never" | "online" | "stale";
+
+// Trying a machine (docs/MACHINE_SHOP_TEST.md)
+export interface NearbyMachines {
+  machines: { serial: string; why: "UNKNOWN" | "OFF" | "KEY"; at: string }[];
+  serverHost: string | null;
+}
+
+export interface MachineRecent {
+  lastSeenAt: string | null;
+  connection: DeviceConnection;
+  punches: { id: number; punchAt: string; receivedAt: string | null; identifier: string | null; name: string | null }[];
+}
 
 export interface DeviceCommandRow {
   id: number;

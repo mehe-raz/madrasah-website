@@ -142,24 +142,32 @@ final class CameraFinder {
     }
 
     /** Home networks only: every address whose last number differs from this phone's. */
-    private static List<String> neighbours() {
+    static List<String> neighbours() {
+        List<String> own = ownAddresses();
         List<String> hosts = new ArrayList<>();
+        for (String address : own) {
+            String start = address.substring(0, address.lastIndexOf('.') + 1);
+            for (int n = 1; n < 255; n++) {
+                if (!own.contains(start + n) && !hosts.contains(start + n)) hosts.add(start + n);
+            }
+        }
+        return hosts;
+    }
+
+    /** This phone's addresses on Wi-Fi, its own hotspot or a cable. */
+    static List<String> ownAddresses() {
+        List<String> own = new ArrayList<>();
         try {
             for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                // Not the SIM's own network (rmnet, ccmni): the camera is never there.
+                // Not the SIM's own network (rmnet, ccmni): nothing of ours is ever there.
                 if (!network.isUp() || network.isLoopback() || network.getName().matches("(rmnet|ccmni|pdp|tun).*")) continue;
                 for (InetAddress address : Collections.list(network.getInetAddresses())) {
-                    if (!(address instanceof Inet4Address) || !address.isSiteLocalAddress()) continue;
-                    String own = address.getHostAddress();
-                    String start = own.substring(0, own.lastIndexOf('.') + 1);
-                    for (int n = 1; n < 255; n++) {
-                        if (!(start + n).equals(own) && !hosts.contains(start + n)) hosts.add(start + n);
-                    }
+                    if (address instanceof Inet4Address && address.isSiteLocalAddress()) own.add(address.getHostAddress());
                 }
             }
         } catch (IOException e) {
             // No network.
         }
-        return hosts;
+        return own;
     }
 }

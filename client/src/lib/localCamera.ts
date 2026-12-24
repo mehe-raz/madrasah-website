@@ -37,7 +37,10 @@ export function rememberAndroidApp(): void {
   if (app && /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(app)) sessionStorage.setItem(APP_KEY, app);
 }
 
-export const hasAndroidCamera = () => /Android/.test(navigator.userAgent) && !!sessionStorage.getItem(APP_KEY);
+/** The Android app this page is open in, or "". */
+export const androidApp = () => (/Android/.test(navigator.userAgent) && sessionStorage.getItem(APP_KEY)) || "";
+
+export const hasAndroidCamera = () => !!androidApp();
 
 /**
  * Opens the app's camera screen. If the camera is not on this network, the app
@@ -45,7 +48,7 @@ export const hasAndroidCamera = () => /Android/.test(navigator.userAgent) && !!s
  */
 export function openAndroidCamera(camera: { id: number; deviceId: string; channel: string; name: string; quality: CameraQuality; token: string }): void {
   const query = new URLSearchParams({ ...camera, id: String(camera.id) }).toString();
-  window.location.href = `intent://camera?${query}#Intent;scheme=madrasahcamera;package=${sessionStorage.getItem(APP_KEY)};end`;
+  window.location.href = `intent://camera?${query}#Intent;scheme=madrasahcamera;package=${androidApp()};end`;
 }
 
 /** The camera the app sent back to be watched through Imou; read once. */

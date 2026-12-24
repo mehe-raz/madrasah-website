@@ -38,6 +38,8 @@ const { isKioskKey, isKioskToken, newToken, sha256 } = require("../lib/kioskKey"
 
 const { isKioskOpen } = require("../lib/kioskWindow");
 
+const { isMachinePass } = require("../lib/machinePass");
+
 const router = express.Router();
 
 // Open to the internet like /api/public/* — tighter than apiLimiter
@@ -113,6 +115,11 @@ router.post("/punch", devicePunchLimiter, validate(devicePunchSchema), async (re
     punchAt: result.punchAt,
     firstToday: result.firstToday,
   });
+});
+
+// The Android app asks whether it was opened from the devices page.
+router.post("/app-pass", deviceLatestLimiter, (req, res) => {
+  res.status(isMachinePass(req.body?.token) ? 200 : 401).json({});
 });
 
 const NOT_FOUND = { error: "ডিভাইস খুঁজে পাওয়া যায়নি" };

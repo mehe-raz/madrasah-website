@@ -7,6 +7,8 @@ import type {
   DeviceCommandRow,
   AttendanceDeviceCreateResponse,
   AttendanceDeviceLatestScanResponse,
+  MachineRecent,
+  NearbyMachines,
   AttendanceDeviceProtocol,
   AttendanceDeviceSecretResponse,
   AttendanceResponse,
@@ -1428,12 +1430,12 @@ export const api = {
   // -------------------------------------------------------------------------
   attendanceDevices: {
     list: () => request<AttendanceDevice[]>("/attendance-devices"),
-    create: (body: { deviceId: string; name?: string; location?: string; protocol?: AttendanceDeviceProtocol }) =>
+    create: (body: { deviceId: string; name?: string; location?: string; protocol?: AttendanceDeviceProtocol; testMode?: boolean }) =>
       request<AttendanceDeviceCreateResponse>("/attendance-devices", {
         method: "POST",
         body: JSON.stringify(body),
       }),
-    update: (id: number, body: { name?: string; location?: string; active?: boolean }) =>
+    update: (id: number, body: { name?: string; location?: string; active?: boolean; testMode?: boolean }) =>
       request<AttendanceDevice>(`/attendance-devices/${id}`, { method: "PUT", body: JSON.stringify(body) }),
     regenerateSecret: (id: number) =>
       request<AttendanceDeviceSecretResponse>(`/attendance-devices/${id}/regenerate-secret`, { method: "POST" }),
@@ -1451,6 +1453,11 @@ export const api = {
       request<{ ok: boolean; commandId: number }>(`/attendance-devices/${id}/unlock`, { method: "POST" }),
     retryFailedCommands: (id: number) =>
       request<{ ok: boolean; retried: number }>(`/attendance-devices/${id}/commands/retry`, { method: "POST" }),
+    nearby: () => request<NearbyMachines>("/attendance-devices/nearby"),
+    appPass: () => request<{ token: string }>("/attendance-devices/app-pass", { method: "POST" }),
+    recent: (id: number) => request<MachineRecent>(`/attendance-devices/${id}/recent`),
+    addPunches: (id: number, body: { type?: "fingerprint" | "card"; punches: { identifier: string; punchedAt?: string }[] }) =>
+      request<{ saved: number; unknown: number; skipped: number }>(`/attendance-devices/${id}/punches`, { method: "POST", body: JSON.stringify(body) }),
     getLatestScan: (id: number) =>
       request<AttendanceDeviceLatestScanResponse>(`/attendance-devices/${id}/latest-scan`),
   },

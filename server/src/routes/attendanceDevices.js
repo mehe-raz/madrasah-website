@@ -19,6 +19,7 @@ const { validate } = require("../middleware/validate");
 const {
   attendanceDeviceCreateSchema,
   attendanceDeviceUpdateSchema,
+  devicePunchesSchema,
 } = require("../lib/opsSchemas");
 const { recordAudit } = require("../lib/auditLog");
 const tenantContext = require("../tenantContext");
@@ -27,6 +28,11 @@ const registryDb = require("../registryDb");
 const { connectionState, readSeenMap } = require("../lib/deviceStatus");
 const { retryFailedCommands } = require("../lib/deviceCommandRetry");
 const { enqueueDoorUnlock } = require("../lib/deviceCommands");
+const { recordDevicePunch } = require("../lib/devicePunch");
+const { nearby } = require("../lib/deviceContacts");
+const { signMachinePass } = require("../lib/machinePass");
+const { clientKey } = require("../lib/clientIp");
+const { isRecordedTime } = require("../lib/bdTime");
 
 const { kioskKey } = require("../lib/kioskKey");
 
@@ -53,7 +59,7 @@ function machineServerHost() {
 // as an API key. Listing devices never re-exposes an existing secret.
 router.get("/", async (req, res) => {
   const rows = await db.all(
-    `SELECT id, "deviceId", name, location, active, protocol, "createdAt", "kioskHideMeta", "kioskFrom", "kioskTo"
+    `SELECT id, "deviceId", name, location, active, protocol, "testMode", "createdAt", "kioskHideMeta", "kioskFrom", "kioskTo"
      FROM attendance_devices ORDER BY "createdAt" DESC`
   );
 
@@ -84,6 +90,62 @@ router.get("/", async (req, res) => {
       };
     })
   );
+});
+
+// ── Trying a machine, also in the shop (docs/MACHINE_SHOP_TEST.md) ───────────
+
+// Machines on the asker's own internet that called us and are not registered.
+router.get("/nearby", requirePermission("gate"), (req, res) => {
+  res.json({ machines: nearby(clientKey(req)), serverHost: machineServerHost() });
+});
+
+router.post("/app-pass", requirePermission("gate"), (_req, res) => {
+  res.json({ token: signMachinePass() });
+});
+
+// What a machine has sent lately: polled while somebody is trying it.
+router.get("/:id/recent", requirePermission("gate"), async (req, res) => {
+  const id = Number(req.params.id);
+  const device = Number.isInteger(id) && (await db.get('SELECT "deviceId" FROM attendance_devices WHERE id = $1', [id]));
+  if (!device) return res.status(404).json({ error: "ডিভাইস খুঁজে পাওয়া যায়নি" });
+  const [seen, punches] = await Promise.all([
+    readSeenMap(),
+    db.all(
+      `SELECT l.id, l."punchAt", l."receivedAt", l.identifier, COALESCE(s.name, st.name) AS name
+         FROM attendance_logs l
+         LEFT JOIN students s ON s.id = l."studentId"
+         LEFT JOIN staff st ON st.id = l."staffId"
+        WHERE l."deviceId" = $1 ORDER BY l.id DESC LIMIT 10`,
+      [id]
+    ),
+  ]);
+  const lastSeenAt = seen.get(device.deviceId) || null;
+  res.json({ lastSeenAt, connection: connectionState(lastSeenAt), punches });
+});
+
+router.post("/:id/punches", requirePermission("gate"), validate(devicePunchesSchema), async (req, res) => {
+  const device = await db.get("SELECT * FROM attendance_devices WHERE id = $1 AND active = true", [Number(req.params.id) || 0]);
+  if (!device) return res.status(404).json({ error: "ডিভাইস খুঁজে পাওয়া যায়নি" });
+  const { type, punches } = req.body;
+  const count = { saved: 0, unknown: 0, skipped: 0 };
+  for (const { identifier, punchedAt } of punches) {
+    // Without a usable time an old punch would count as one of right now.
+    if (punchedAt !== undefined && !isRecordedTime(punchedAt)) {
+      count.skipped++;
+      continue;
+    }
+    const result = await recordDevicePunch({ device, identifier, identifierType: type, punchedAt, logUnknown: punchedAt === undefined });
+    count[result.matched || result.test ? "saved" : "unknown"]++;
+  }
+  await recordAudit({
+    action: "attendanceDevice.punchesAdded",
+    actor: req.user,
+    entityType: "attendance_devices",
+    entityId: device.id,
+    label: `পাতা থেকে হাজিরা যোগ: ${device.name || device.deviceId}`,
+    details: count,
+  });
+  res.json(count);
 });
 
 // ভাগ ৫ — the latest machine commands for one device (newest first).
@@ -213,16 +275,16 @@ router.put("/:id/kiosk-options", requirePermission("gate"), async (req, res) => 
 });
 
 router.post("/", requirePermission("gate"), validate(attendanceDeviceCreateSchema), async (req, res) => {
-  const { deviceId, name, location, protocol } = req.body;
+  const { deviceId, name, location, protocol, testMode } = req.body;
   const secretKey = generateSecret();
 
   let row;
   try {
     row = await db.get(
-      `INSERT INTO attendance_devices ("deviceId", "secretKey", name, location, active, protocol, "createdAt")
-       VALUES ($1, $2, $3, $4, true, $5, $6)
-       RETURNING id, "deviceId", name, location, active, protocol, "createdAt"`,
-      [deviceId, secretKey, name, location, protocol, new Date().toISOString()]
+      `INSERT INTO attendance_devices ("deviceId", "secretKey", name, location, active, protocol, "createdAt", "testMode")
+       VALUES ($1, $2, $3, $4, true, $5, $6, $7)
+       RETURNING id, "deviceId", name, location, active, protocol, "createdAt", "testMode"`,
+      [deviceId, secretKey, name, location, protocol, new Date().toISOString(), testMode]
     );
   } catch (err) {
     // attendance_devices_device_id_unique (Phase 1 schema) — same
@@ -276,15 +338,16 @@ router.post("/", requirePermission("gate"), validate(attendanceDeviceCreateSchem
 });
 
 router.put("/:id", requirePermission("gate"), validate(attendanceDeviceUpdateSchema), async (req, res) => {
-  const { name, location, active } = req.body;
+  const { name, location, active, testMode } = req.body;
   const row = await db.get(
     `UPDATE attendance_devices
      SET name = COALESCE($1, name),
          location = COALESCE($2, location),
-         active = COALESCE($3, active)
+         active = COALESCE($3, active),
+         "testMode" = COALESCE($5, "testMode")
      WHERE id = $4
-     RETURNING id, "deviceId", name, location, active, protocol`,
-    [name ?? null, location ?? null, active ?? null, req.params.id]
+     RETURNING id, "deviceId", name, location, active, protocol, "testMode"`,
+    [name ?? null, location ?? null, active ?? null, req.params.id, testMode ?? null]
   );
   if (!row) return res.status(404).json({ error: "ডিভাইস খুঁজে পাওয়া যায়নি" });
 

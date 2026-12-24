@@ -18,4 +18,54 @@
     <string name="camera_turn_failed">ক্যামেরা ঘোরানো যায়নি</string>
     <string name="camera_turn_expired">সময় শেষ, ক্যামেরা পাতা থেকে আবার খুলুন</string>
     <string name="camera_turn_no_internet">ক্যামেরা ঘোরাতে ইন্টারনেট লাগে</string>
+    <!-- ফোন দিয়ে ফিঙ্গারপ্রিন্ট মেশিন পরীক্ষা (MachineActivity) -->
+    <string name="machine_title">মেশিন পরীক্ষা</string>
+    <string name="machine_checking">অনুমতি দেখা হচ্ছে…</string>
+    <string name="machine_no_pass">এই পাতা সাইটের "হাজিরা ডিভাইস" পাতা থেকে খুলুন। সময় পার হয়ে গেলে ওখান থেকে আবার চাপুন।</string>
+    <string name="machine_no_internet">ইন্টারনেট নেই বা সার্ভার জাগছে। একটু পরে আবার চেষ্টা করুন।</string>
+    <string name="machine_again">আবার চেষ্টা</string>
+    <string name="machine_step_network">১. ফোন ও মেশিন একই নেটওয়ার্কে আনুন</string>
+    <string name="machine_network_how">Wi-Fi মেশিন হলে ফোনের হটস্পট চালু করে মেশিনের Wi-Fi মেনু থেকে সেটাতে যুক্ত করুন। শুধু তারের মেশিন হলে দোকানের রাউটারে তার লাগান, ফোন ওই রাউটারের Wi-Fi-তে নিন। মেশিনের নেটওয়ার্ক মেনুতে DHCP চালু রাখুন।</string>
+    <string name="machine_open_settings">ফোনের নেটওয়ার্ক সেটিং</string>
+    <string name="machine_way_direct">২. সরাসরি মেশিনে যুক্ত হোন</string>
+    <string name="machine_direct_how">মেশিনে সার্ভারের ঠিকানা বসাতে হয় না। মেশিন নিজে খুঁজে নেবে।</string>
+    <string name="machine_search">মেশিন খুঁজুন</string>
+    <string name="machine_host_hint">না পেলে মেশিনের IP লিখুন</string>
+    <string name="machine_connect">যুক্ত করুন</string>
+    <string name="machine_searching">খোঁজা হচ্ছে, ১৫ সেকেন্ড পর্যন্ত লাগে…</string>
+    <string name="machine_none">মেশিন পাওয়া যায়নি। একই নেটওয়ার্কে আছে কি না দেখুন, মেশিনের মেনুতে IP দেখে নিচে লিখুন। তাও না হলে ৩ নম্বর পথ ধরুন।</string>
+    <string name="machine_many">কয়েকটা মেশিন পাওয়া গেছে, একটা বাছুন</string>
+    <string name="machine_no_network">ফোন কোনো Wi-Fi-তে নেই, হটস্পটও চালু নেই</string>
+    <string name="machine_connecting">যুক্ত হচ্ছে…</string>
+    <string name="machine_connected">✓ মেশিনে যুক্ত হয়েছে</string>
+    <string name="machine_lost">মেশিনের সঙ্গে সংযোগ হয়নি বা কেটে গেছে। আবার যুক্ত করুন, না হলে ৩ নম্বর পথ ধরুন।</string>
+    <string name="machine_serial">সিরিয়াল: %1$s</string>
+    <string name="machine_model">মডেল: %1$s</string>
+    <string name="machine_counts">মানুষ %1$d, আঙুল %2$d, জমা হাজিরা %3$d</string>
+    <string name="machine_clock">মেশিনের ঘড়ি ঠিক আছে: %1$s</string>
+    <string name="machine_clock_wrong">⚠ মেশিনের ঘড়ি ভুল: %1$s। মেনু থেকে বাংলাদেশ সময় বসান, না হলে হাজিরার সময় ভুল হবে।</string>
+    <string name="machine_key_needed">মেশিন Comm Key চাইছে (মেশিনের Comm. মেনুতে থাকে)</string>
+    <string name="machine_key_wrong">মেশিন এই Comm Key নেয়নি</string>
+    <string name="machine_try_finger">এখন মেশিনে আঙুল দিন, নিচের ফলাফলে সঙ্গে সঙ্গে দেখাবে।</string>
+    <string name="machine_door">লক খুলে দেখুন (৩ সেকেন্ড)</string>
+    <string name="machine_door_ok">মেশিন লক খোলার কথা মেনেছে</string>
+    <string name="machine_door_no">মেশিন লক খুলতে দেয়নি (সব মডেলে লক থাকে না)</string>
+    <string name="machine_way_cloud">৩. মেশিন নিজে পাঠাবে (Cloud / ADMS)</string>
+    <string name="machine_relay_how">মেশিনের Comm. → Cloud Server / ADMS মেনুতে বসান:
+
+Server Address: %1$s
+Port: %2$s
+HTTPS: বন্ধ
+Domain Name: বন্ধ
+
+ফোনটাই সেতু হয়ে সার্ভারে পাঠাবে। এই পাতা খোলা রাখুন।</string>
+    <string name="machine_relay_waiting">মেশিনের অপেক্ষায়…</string>
+    <string name="machine_relay_heard">✓ মেশিন ফোনে কথা বলছে: %1$s</string>
+    <string name="machine_results">ফলাফল</string>
+    <string name="machine_punch">আঙুল: নম্বর %1$s, সময় %2$s</string>
+    <string name="machine_saved">✓ সফটওয়্যারে পৌঁছেছে</string>
+    <string name="machine_not_added">মেশিনটা এখনো সফটওয়্যারে যোগ করা নেই, ওপরের বোতাম চাপুন</string>
+    <string name="machine_not_sent">সফটওয়্যারে পাঠানো যায়নি, ইন্টারনেট দেখুন</string>
+    <string name="machine_add">এই মেশিন সফটওয়্যারে যোগ করুন</string>
+    <string name="machine_share">পুরো রিপোর্ট পাঠান</string>
 </resources>

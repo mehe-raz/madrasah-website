@@ -1215,6 +1215,7 @@ img {
 }
 
 .class-post__actions {
+  flex-wrap: wrap;
   display: flex;
   justify-content: flex-end;
   margin-top: 10px;
@@ -5355,4 +5356,16 @@ img {
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+/* One column on a phone: the card is narrower than two fields. */
+.machine-live__more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+
+.machine-live__more input {
+  width: 100%;
+  min-width: 0;
 }

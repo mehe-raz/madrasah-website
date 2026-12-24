@@ -2,6 +2,10 @@
   "buildCommand": "VITE_API_URL=/api npm run build",
   "rewrites": [
     {
+      "source": "/iclock/(.*)",
+      "destination": "https://madrasah-website.onrender.com/iclock/$1"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "https://madrasah-website.onrender.com/api/$1"
     },

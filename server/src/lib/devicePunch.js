@@ -69,7 +69,15 @@ function toStaffPayload(staff) {
 // punchedAt is the device's own record time. Punches can arrive late (after an
 // internet outage) or twice (the device resends), so entry/exit are always
 // recomputed from all of that day's logs.
-async function recordDevicePunch({ device, identifier, identifierType, punchedAt }) {
+// logUnknown: false for old punches from a file, which nobody is waiting to see.
+async function recordDevicePunch({ device, identifier, identifierType, punchedAt, logUnknown = true }) {
+  // A number in the shop's machine may well be one of our students' too.
+  if (device.testMode) {
+    const punchAt = punchTimeFromDevice(punchedAt);
+    await logUnmatched({ device, identifier, identifierType, punchAt });
+    return { matched: false, test: true, punchAt };
+  }
+
   const column = identifierType === "card" ? '"cardUid"' : '"fingerprintId"';
   const student = await db.get(
     `SELECT id, name, class, section, roll, "studentPhoto", phone, status
@@ -92,12 +100,16 @@ async function recordDevicePunch({ device, identifier, identifierType, punchedAt
 
   // Unknown finger/card: server time, which the "scan to enroll" screen relies on.
   const punchAt = new Date().toISOString();
-  await db.run(
+  if (logUnknown) await logUnmatched({ device, identifier, identifierType, punchAt });
+  return { matched: false, punchAt };
+}
+
+function logUnmatched({ device, identifier, identifierType, punchAt }) {
+  return db.run(
     `INSERT INTO attendance_logs ("studentId", "staffId", "deviceId", "punchAt", direction, method, matched, identifier)
      VALUES (NULL, NULL, $1, $2, NULL, $3, false, $4)`,
     [device.id, punchAt, identifierType, identifier]
   );
-  return { matched: false, punchAt };
 }
 
 // Logs one punch and updates that day's attendance row. `table` and `column`

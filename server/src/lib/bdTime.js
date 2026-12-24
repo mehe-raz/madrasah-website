@@ -38,10 +38,15 @@ const MAX_AGE_MS = 60 * DAY_MS;
 // clock = Bangladesh time) → UTC ISO. Falls back to the server's own time when
 // it is missing, unreadable, in the future or absurdly old (wrong device clock).
 function punchTimeFromDevice(raw, now = Date.now()) {
-  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(String(raw || "").trim());
-  const t = m ? Date.parse(`${m[1]}T${m[2]}+06:00`) : NaN;
-  const usable = Number.isFinite(t) && t - now <= MAX_FUTURE_MS && now - t <= MAX_AGE_MS;
-  return new Date(usable ? t : now).toISOString();
+  return new Date(recordedTime(raw, now) ?? now).toISOString();
 }
 
-module.exports = { bdDate, bdTime, bdMinutesOfDay, bdDayRange, punchTimeFromDevice };
+function recordedTime(raw, now) {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(String(raw || "").trim());
+  const t = m ? Date.parse(`${m[1]}T${m[2]}+06:00`) : NaN;
+  return Number.isFinite(t) && t - now <= MAX_FUTURE_MS && now - t <= MAX_AGE_MS ? t : null;
+}
+
+const isRecordedTime = (raw, now = Date.now()) => recordedTime(raw, now) !== null;
+
+module.exports = { bdDate, bdTime, bdMinutesOfDay, bdDayRange, punchTimeFromDevice, isRecordedTime };
