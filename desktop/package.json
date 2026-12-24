@@ -1,7 +1,7 @@
 {
   "name": "madrasah-erp-desktop",
   "productName": "Madrasah ERP",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Madrasah ERP for Windows",
   "author": "Madrasah ERP",
   "private": true,
@@ -13,6 +13,7 @@
     "dist": "npm run models && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
+    "@hevcjs/core": "1.9.3",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "onnxruntime-web": "1.31.1"
@@ -41,6 +42,15 @@
           "ort.wasm.min.mjs",
           "ort-wasm-simd-threaded.mjs",
           "ort-wasm-simd-threaded.wasm"
+        ]
+      },
+      {
+        "from": "node_modules/@hevcjs/core/dist",
+        "to": "src/people/hevc",
+        "filter": [
+          "decoder-entry.js",
+          "chunk-*.js",
+          "wasm/*"
         ]
       }
     ],

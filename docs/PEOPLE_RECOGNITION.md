@@ -52,5 +52,7 @@
 - মডেল গিটে নেই (১৫০ MB): `cd desktop && npm run models`; `npm run dist` নিজেই চালায়। SHA-256 না মিললে চলে না।
 - `engine.*` = লুকানো জানালা (ভিডিও → সংখ্যা), `match.js` = নিয়ম, `store.js` = তালাবদ্ধ তথ্য, `index.js` = ক্যামেরা ও জোড়া,
   `desk.js` = কে কী চাইতে পারে (ভূমিকা সাইটের `/api/auth/me` থেকে, পাতা থেকে নয়)।
-- লাইসেন্স: YuNet MIT; SFace, NanoDet, YoutuReID Apache 2.0; onnxruntime-web MIT।
+- লাইসেন্স: YuNet MIT; SFace, NanoDet, YoutuReID Apache 2.0; onnxruntime-web MIT; hevc.js (`@hevcjs/core`) MIT।
+- H.265 ভিডিও: কম্পিউটারের গ্রাফিক্স কার্ড না পারলে `hevc.mjs` শুধু পুরো ছবিগুলো (key picture, কয়েক সেকেন্ডে একটা) নিজে পড়ে,
+  তাই HD-তেই মুখ দেখা হয়। একেবারে না পারলে SD, ১০ মিনিট পর আবার HD চেষ্টা। আসল ক্যামেরায় এখনো মাপা হয়নি।
 - যাচাই হয়েছে নকল ক্যামেরা ও আঁকা মুখ দিয়ে। আসল মানুষ ও আসল ক্যামেরায় নির্ভুলতা এখনো মাপা হয়নি।

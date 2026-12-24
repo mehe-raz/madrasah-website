@@ -8,6 +8,7 @@ const { chooseGroup, isGoodFace } = require("./groups");
 const { compare, createTracks, decide, learnHeight, stance, bestLike } = require("./match");
 
 const AGAIN_MS = 15_000; // a camera that went away
+const HD_AGAIN_MS = 10 * 60_000; // it may only have been a bad connection
 const CHECKED_MS = 30 * 60_000; // after a teacher's answer, do not ask about the same person at once
 const CAMERAS_MAX = 4;
 
@@ -38,8 +39,10 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
           const w = watched.get(id);
           if (!w) return;
           if (state === "READY") w.state = "ON";
-          else if (w.quality === "hd") void connect(w, "sd"); // the small picture is often of a kind it can show
-          else w.state = state;
+          else if (w.quality === "hd") {
+            void connect(w, "sd"); // the small picture is often of a kind it can show
+            w.timer = setTimeout(() => void connect(w), HD_AGAIN_MS);
+          } else w.state = state;
         },
       });
       if ((await ready) !== "READY") {
@@ -64,6 +67,7 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
     const later = (state) => {
       if (over()) return;
       w.state = state;
+      clearTimeout(w.timer);
       w.timer = setTimeout(() => void connect(w), AGAIN_MS);
     };
     const { deviceId, channel, id } = w.camera;

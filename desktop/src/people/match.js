@@ -11,6 +11,7 @@ const MAYBE = { total: FACE_SAME, lead: 0.05 };
 const BODY = { same: 0.7, alone: 0.8, lead: 0.08 }; // clothes: only of the same day
 const HEIGHT = { near: 4, far: 12 }; // centimetres
 
+const SAME_FACE = 0.5; // of someone who moved on between two pictures; surer than FACE_SAME, as nothing else speaks for it
 const FORGET_MS = 8000; // someone who left the picture
 const LOOKS_KEPT = 8;
 
@@ -83,7 +84,14 @@ function createTracks() {
     see(found, people, now, heightOf = () => null, strict = 0) {
       tracks = tracks.filter((t) => now - t.at < FORGET_MS);
       const pairs = [];
-      for (const f of found) for (const t of tracks) pairs.push({ f, t, fit: overlap(f.box, t.box) });
+      for (const f of found) {
+        for (const t of tracks) {
+          const fit = overlap(f.box, t.box);
+          // Pictures can be seconds apart: someone walking is somewhere else by then, but has the same face.
+          const walked = fit < 0.3 && f.face?.numbers && t.looks.length && bestLike(t.looks.map((l) => l.numbers), f.face.numbers) >= SAME_FACE;
+          pairs.push({ f, t, fit: walked ? 0.3 : fit });
+        }
+      }
       const owner = new Map();
       const taken = new Set();
       for (const { f, t, fit } of pairs.sort((a, b) => b.fit - a.fit)) {

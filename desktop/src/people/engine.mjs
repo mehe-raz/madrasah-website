@@ -3,6 +3,7 @@
  * people in it and turns each into numbers. Knows no names and stores nothing.
  */
 import * as ort from "./ort/ort.wasm.min.mjs";
+import { createHevcReader } from "./hevc.mjs";
 import { frontal, planes, readFaces, readPeople, sharpness, straighten, unit } from "./vision.mjs";
 
 const { onVideo, onAsk, answer, readModel, seen, report } = window.engine;
@@ -13,6 +14,7 @@ const FACES_AT_ONCE = 12;
 const BODIES_AT_ONCE = 2; // the slow model: the others get their turn in the next pictures
 const PAUSE_MS = 250; // leaves the computer free for other work
 const MAX_WAITING = 30;
+const DAMAGED_MAX = 5; // pictures in a row that could not be read
 
 ort.env.wasm.wasmPaths = new URL("./ort/", import.meta.url).href;
 ort.env.wasm.numThreads = window.crossOriginIsolated ? 2 : 1;
@@ -117,21 +119,53 @@ async function analyse(picture, width, height, turn = 0) {
 
 // ── The cameras' video ────────────────────────────────────────────────────────
 
-const cameras = new Map(); // id -> { decoder, frame, needKey, turn }
+const cameras = new Map(); // id -> { decoder, frame, needKey, turn } or { reader, key, frame, damaged, turn }
 
 function forget(id) {
   const camera = cameras.get(id);
   if (!camera) return;
   cameras.delete(id);
   camera.frame?.close();
-  if (camera.decoder.state !== "closed") camera.decoder.close();
+  camera.reader?.close();
+  if (camera.decoder && camera.decoder.state !== "closed") camera.decoder.close();
+}
+
+/** For H.265 this computer has no decoder of its own for. */
+async function readSlowly(id) {
+  const camera = { frame: null, key: null, damaged: 0, turn: 0 };
+  cameras.set(id, camera);
+  try {
+    camera.reader = await createHevcReader();
+    if (cameras.get(id) === camera) report(id, "READY");
+    else camera.reader.close();
+  } catch (err) {
+    if (cameras.get(id) === camera) report(id, "CANNOT_DECODE", String(err?.message ?? err));
+  }
+}
+
+/** The camera's newest picture stays in camera.frame; true if there is one. */
+async function newest(id, camera) {
+  if (camera.key && camera.reader) {
+    const { key } = camera;
+    camera.key = null;
+    try {
+      const frame = await camera.reader.read(key);
+      if (cameras.get(id) !== camera) return frame.close(), false;
+      camera.frame?.close();
+      camera.frame = frame;
+      camera.damaged = 0;
+    } catch (err) {
+      if (++camera.damaged === DAMAGED_MAX && cameras.get(id) === camera) report(id, "CANNOT_DECODE", String(err?.message ?? err));
+    }
+  }
+  return Boolean(camera.frame);
 }
 
 onVideo(async (id, message) => {
   if (message.codec) {
     forget(id);
     const config = { codec: message.codec, optimizeForLatency: true };
-    if (!(await VideoDecoder.isConfigSupported(config)).supported) return report(id, "CANNOT_DECODE");
+    if (!(await VideoDecoder.isConfigSupported(config)).supported) return /^h[ev][cv]1/.test(message.codec) ? readSlowly(id) : report(id, "CANNOT_DECODE");
     const camera = { frame: null, needKey: true, turn: 0 };
     camera.decoder = new VideoDecoder({
       output: (frame) => {
@@ -146,7 +180,12 @@ onVideo(async (id, message) => {
   }
   if (message.ended) return forget(id);
   const camera = cameras.get(id);
-  if (!camera || camera.decoder.state !== "configured") return;
+  if (!camera) return;
+  if (!camera.decoder) {
+    if (message.key) camera.key = message.data; // read when its turn comes
+    return;
+  }
+  if (camera.decoder.state !== "configured") return;
   if (camera.decoder.decodeQueueSize > MAX_WAITING) camera.needKey = true;
   if (camera.needKey && !message.key) return;
   camera.needKey = false;
@@ -155,12 +194,12 @@ onVideo(async (id, message) => {
 
 async function look() {
   for (const [id, camera] of [...cameras]) {
+    const start = performance.now();
+    if (!(await newest(id, camera))) continue;
     const { frame } = camera;
-    if (!frame) continue;
     camera.frame = null;
     const [width, height] = [frame.displayWidth, frame.displayHeight];
     try {
-      const start = performance.now();
       const people = await analyse(frame, width, height, camera.turn++);
       const picture = await cut(frame, { x: 0, y: 0, w: width, h: height }, 960);
       seen(id, { width, height, people, picture, took: Math.round(performance.now() - start) });
@@ -175,9 +214,9 @@ async function look() {
 
 /** The camera's next picture in full size, or null. */
 async function nextFrame(id) {
-  for (let waited = 0; waited < 5000; waited += 50) {
-    const frame = cameras.get(id)?.frame;
-    if (frame) return createImageBitmap(frame);
+  for (let waited = 0; waited < 10_000; waited += 50) {
+    const camera = cameras.get(id);
+    if (camera && (await newest(id, camera))) return createImageBitmap(camera.frame);
     await new Promise((r) => setTimeout(r, 50));
   }
   return null;

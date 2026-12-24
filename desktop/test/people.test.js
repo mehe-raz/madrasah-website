@@ -54,6 +54,14 @@ test("keeps a name while the head is down, and gives it to one person only", () 
   assert.deepEqual(two.see([at(0, face(0.8, 0)), at(500, face(0.6, 0))], [A, B], 500).map((r) => r.who?.id), ["A", undefined]);
 });
 
+test("someone walking keeps their looks although the pictures are seconds apart", () => {
+  const tracks = createTracks();
+  const at = (x, numbers) => ({ box: { x, y: 0, w: 100, h: 200 }, face: { numbers, box: { w: 60 }, front: 1, score: 0.9 } });
+  tracks.see([at(0, face(0.8, 0))], [A, B], 0);
+  assert.equal(tracks.see([at(900, face(0.8, 0))], [A, B], 3000)[0].who.level, "sure");
+  assert.equal(tracks.see([at(0, face(0, 0.8))], [A, B], 6000)[0].who.level, "maybe", "another face starts anew");
+});
+
 test("learns how tall people look, unless the camera was turned", () => {
   const tall = (cm, foot) => ({ cm, foot, tall: cm * (0.002 + 0.002 * foot) });
   const samples = [tall(170, 0.6), tall(150, 0.9), tall(170, 0.8), tall(150, 0.7), tall(160, 0.95), tall(160, 0.65)];
