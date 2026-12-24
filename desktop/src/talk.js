@@ -8,6 +8,7 @@
 const net = require("net");
 const crypto = require("crypto");
 const { createAac, RATE, BLOCK } = require("./aac");
+const { louder, toG711 } = require("./loud");
 const { CameraError, parseChallenge } = require("./rtsp");
 
 const PORT = 8086;
@@ -33,18 +34,6 @@ function wantedSound(description) {
   // As the app does: G.711 cameras too get 16,000 a second unless they say 8,000.
   if (/^PCM[AU]$/i.test(name)) return { kind: name.toUpperCase(), rate: Number(rate) === 8000 ? 8000 : 16000 };
   return { kind: "AAC", rate: RATE };
-}
-
-function toG711(sample, kind) {
-  const negative = sample < 0;
-  if (kind === "PCMU") {
-    const v = Math.min(Math.abs(sample), 32635) + 132;
-    const e = Math.floor(Math.log2(v)) - 7;
-    return ~((negative ? 0x80 : 0) | (e << 4) | ((v >> (e + 3)) & 15)) & 0xff;
-  }
-  const v = Math.min(negative ? ~sample : sample, 32767);
-  const e = v < 256 ? 0 : Math.floor(Math.log2(v)) - 7;
-  return ((e << 4) | ((v >> (e ? e + 3 : 4)) & 15)) ^ (negative ? 0x55 : 0xd5);
 }
 
 /** The maker's envelope for one piece of sound, inside the connection's own. */
@@ -80,7 +69,9 @@ function connect(host, port) {
     waiting?.reject(ended);
     waiting = null;
   };
-  socket.on("error", () => end("NO_ANSWER"));
+  let connected = false;
+  socket.once("connect", () => (connected = true));
+  socket.on("error", () => end(connected ? "CLOSED" : "NO_ANSWER"));
   socket.on("close", () => end("CLOSED"));
   socket.on("data", (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
@@ -147,7 +138,7 @@ function samplesOf(wav) {
  * CameraError: NO_ANSWER, REFUSED (the login), NO_TALK or CLOSED.
  */
 async function speak({ host, port = PORT, channel = 0, password, user = "admin", wav, seconds = 0 }) {
-  const sound = samplesOf(wav);
+  const sound = louder(samplesOf(wav));
   const connection = connect(host, port);
   let kind;
   try {
@@ -204,4 +195,4 @@ async function speak({ host, port = PORT, channel = 0, password, user = "admin",
   return { done: run(), stop: () => void (stopped = true) };
 }
 
-module.exports = { speak, wantedSound, toG711 };
+module.exports = { speak, wantedSound };

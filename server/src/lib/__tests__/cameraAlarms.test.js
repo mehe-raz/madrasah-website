@@ -155,6 +155,23 @@ describe("another sound than the siren", () => {
     expect(await ringNow(bell)).toContain("অন্য আওয়াজ বাজাতে পারে না");
     expect(camera.heard).toEqual(["Siren", "Siren"]);
   });
+  it("sets the loudspeaker to the top of this model's scale", async () => {
+    const levels = [];
+    let top = 3;
+    vi.stubGlobal("fetch", async (url, init) => {
+      const { params } = JSON.parse(init.body);
+      const say = (data, code = "0") => ({ json: async () => ({ result: { code, data } }) });
+      if (url.endsWith("/accessToken")) return say({ accessToken: "At", expireTime: 259000 });
+      if (url.endsWith("device.property.get")) return top ? say({ properties: { "audio.volume.level": "1" } }) : say({}, "DV2003");
+      const level = params.properties["audio.volume.level"];
+      levels.push(level);
+      return say({}, Number(level) > top ? "DV2004" : "0");
+    });
+    expect(await imou.loudest(account, "SN")).toBe(true);
+    expect(levels).toEqual(["5", "3"]);
+    top = 0;
+    expect(await imou.loudest(account, "SN")).toBe(false);
+  });
   it("has its ready sounds, and takes only recordings of the right kind", async () => {
     for (const key of Object.keys(TONES)) expect(lengthOf(await soundFile(key))).toBeGreaterThan(1);
     expect(lengthOf(wav(new Array(21 * 16000).fill(0)))).toBe(null);

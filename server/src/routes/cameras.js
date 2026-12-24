@@ -21,6 +21,8 @@
 //     GET    /alarm-plan           — alarms + holidays, for the Windows program
 //     GET, POST /alarm-sounds · DELETE /alarm-sounds/:id · GET /alarm-sounds/:key/file
 //     GET    /:id/own-sound        — can this camera play sounds of our own
+//     POST   /:id/say              — our own sound through its loudspeaker, over the internet
+//     POST   /:id/loudest          — its loudspeaker's volume to the highest
 //   Imou account (cameras straight from the Imou cloud, docs/CAMERA_GUIDE.md):
 //     GET    /imou                 — is an account connected (never the secret)
 //     PUT    /imou                 — check App ID + App Secret, then save
@@ -51,6 +53,7 @@ const {
   cameraUpdateSchema,
   cameraTurnSchema,
   cameraSirenSchema,
+  cameraSaySchema,
   cameraAlarmSchema,
   alarmSoundSchema,
   imouAccountSchema,
@@ -63,6 +66,7 @@ const { MAX_SOUNDS, lengthOf, soundFile } = require("../lib/alarmTones");
 const { normalizeSchedule } = require("../lib/gateRules");
 const { refresh: refreshAlarms } = require("../cameraAlarmScheduler");
 const imou = require("../lib/imouCloud");
+const { speak, hush } = require("../lib/imouTalk");
 const { readUsage } = require("../lib/imouUsage");
 
 const router = express.Router();
@@ -187,7 +191,7 @@ const alarmDetails = (a) => ({ atTime: a.atTime, days: a.days, seconds: a.second
 
 /** Sends an alarm's sound to the camera beforehand, so that it rings on time. */
 async function sendAhead(alarm) {
-  if (!alarm.sound || alarm.playOn === "computer" || alarm.playOn === "voice" || !alarm.active) return;
+  if (!alarm.sound || !["camera", "both"].includes(alarm.playOn) || !alarm.active) return;
   const camera = await imouCamera(alarm.cameraId);
   const account = camera && (await imouAccount().catch(() => null));
   if (!account) return;
@@ -311,7 +315,7 @@ router.post("/:id/siren", validate(cameraSirenSchema), withImou(async (req, res)
   const account = await imouAccount();
   const where = [account, camera.imouDeviceId, camera.imouChannelId || "0"];
   const { sound } = req.body;
-  const note = await (req.body.on ? ring(...where, req.body.seconds, sound ? { key: sound, link: soundLink(sound) } : null) : stop(...where));
+  const note = await (req.body.on ? ring(...where, req.body.seconds, sound ? { key: sound, link: soundLink(sound) } : null) : (hush(...where), stop(...where)));
   await recordAudit({
     action: req.body.on ? "camera_siren.on" : "camera_siren.off",
     actor: req.user,
@@ -323,10 +327,44 @@ router.post("/:id/siren", validate(cameraSirenSchema), withImou(async (req, res)
   res.json({ ok: true, note: note || "" });
 }));
 
+router.post("/:id/say", validate(cameraSaySchema), withImou(async (req, res) => {
+  const camera = await imouCamera(req.params.id);
+  if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
+  const wav = await soundFile(req.body.sound);
+  if (!wav) return res.status(404).json({ error: "আওয়াজটা পাওয়া যায়নি" });
+  const { done } = await speak(await imouAccount(), camera.imouDeviceId, camera.imouChannelId || "0", wav, req.body.seconds);
+  done.catch((e) => console.error("[camera-say]", e.message));
+  await recordAudit({
+    action: "camera_say",
+    actor: req.user,
+    entityType: "camera",
+    entityId: camera.id,
+    label: `ক্যামেরায় আওয়াজ বাজানো হয়েছে: ${camera.name}`,
+    details: req.body,
+  });
+  res.json({ ok: true });
+}));
+
 router.get("/:id/own-sound", withImou(async (req, res) => {
   const camera = await imouCamera(req.params.id);
   if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
   res.json({ can: await canPlay(await imouAccount(), camera.imouDeviceId) });
+}));
+
+router.post("/:id/loudest", withImou(async (req, res) => {
+  const camera = await imouCamera(req.params.id);
+  if (!camera) return res.status(404).json({ error: "ক্যামেরা পাওয়া যায়নি" });
+  const done = await imou.loudest(await imouAccount(), camera.imouDeviceId);
+  if (done) {
+    await recordAudit({
+      action: "camera_volume.loudest",
+      actor: req.user,
+      entityType: "camera",
+      entityId: camera.id,
+      label: `ক্যামেরার স্পিকার ফুল করা হয়েছে: ${camera.name}`,
+    });
+  }
+  res.json({ done });
 }));
 
 // ── Camera Bridge routes ──────────────────────────────────────────────────────

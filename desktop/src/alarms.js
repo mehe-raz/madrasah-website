@@ -9,12 +9,13 @@ const path = require("path");
 
 const GRACE_MINUTES = 2; // also after a restart at the very minute
 const DHAKA_MS = 6 * 60 * 60 * 1000;
+const HERE = ["computer", "both", "voice"]; // "camera" and "cloud" are the server's
 const KEY = /^(siren|bell|chime|beep|s[1-9]\d{0,8})$/;
 const MAX_BYTES = 1_000_000;
 
 /** The name of this ringing ("2026-12-24 08:00") if it is due now, else null. The same rules as server/src/lib/cameraAlarms.js. */
 function dueKey(alarm, holidays, now) {
-  if (!["computer", "both", "voice"].includes(alarm.playOn)) return null;
+  if (!HERE.includes(alarm.playOn)) return null;
   const here = new Date(now + DHAKA_MS);
   const today = here.toISOString().slice(0, 10);
   const late = here.getUTCHours() * 60 + here.getUTCMinutes() - (Number(alarm.atTime.slice(0, 2)) * 60 + Number(alarm.atTime.slice(3, 5)));
@@ -46,7 +47,7 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, say, sayNothing = 
     fs.writeFileSync(file + ".new", JSON.stringify(state));
     fs.renameSync(file + ".new", file);
   };
-  const awake = () => stayAwake(state.on && state.alarms.some((a) => a.active && a.playOn !== "camera"));
+  const awake = () => stayAwake(state.on && state.alarms.some((a) => a.active && HERE.includes(a.playOn)));
   awake();
 
   const has = (key) => KEY.test(key) && fs.existsSync(soundPath(key));
@@ -119,7 +120,7 @@ function createAlarms({ folder, play, stopPlaying, stayAwake, say, sayNothing = 
       for (const id of Object.keys(state.rang)) if (!state.alarms.some((a) => a.id === Number(id))) delete state.rang[id];
       save();
       awake();
-      const wanted = new Set(["siren", ...state.alarms.filter((a) => a.playOn !== "camera").map((a) => a.sound || "siren")]);
+      const wanted = new Set(["siren", ...state.alarms.filter((a) => HERE.includes(a.playOn)).map((a) => a.sound || "siren")]);
       for (const name of fs.readdirSync(folder)) if (/^s\d+\.wav$/.test(name) && !wanted.has(name.slice(0, -4))) fs.rmSync(path.join(folder, name));
       return [...wanted].filter((key) => !has(key));
     },

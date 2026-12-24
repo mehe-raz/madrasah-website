@@ -1659,6 +1659,9 @@ export const api = {
     // Siren: by hand, and the timetable.
     siren: (id: number, body: { on: boolean; seconds?: number; sound?: string }) =>
       request<{ ok: boolean; note: string }>(`/cameras/${id}/siren`, { method: "POST", body: JSON.stringify(body) }),
+    /** One of our sounds through the camera's loudspeaker, sent by the server. */
+    say: (id: number, body: { seconds: number; sound: string }) =>
+      request<{ ok: boolean }>(`/cameras/${id}/say`, { method: "POST", body: JSON.stringify(body) }),
     listAlarms: () => request<CameraAlarm[]>("/cameras/alarms"),
     saveAlarm: (id: number | null, body: CameraAlarmInput) =>
       request<CameraAlarm>(id ? `/cameras/alarms/${id}` : "/cameras/alarms", {
@@ -1676,6 +1679,8 @@ export const api = {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     },
+    /** The camera's loudspeaker to its highest volume; false if it has no such setting. */
+    loudest: (id: number) => request<{ done: boolean }>(`/cameras/${id}/loudest`, { method: "POST" }),
     /** Can this camera play sounds other than its siren? */
     ownSound: (id: number) => request<{ can: boolean }>(`/cameras/${id}/own-sound`),
 

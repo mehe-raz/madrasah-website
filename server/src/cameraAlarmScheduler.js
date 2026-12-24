@@ -9,6 +9,8 @@ const { normalizeSchedule } = require("./lib/gateRules");
 const { bdDate } = require("./lib/bdTime");
 const { dueKey, ring } = require("./lib/cameraAlarms");
 const { soundLink } = require("./lib/cameraSounds");
+const { soundFile } = require("./lib/alarmTones");
+const { speak } = require("./lib/imouTalk");
 const { addUsage } = require("./lib/imouUsage");
 
 const CHECK_MS = 5000;
@@ -69,8 +71,9 @@ async function claim(id, key) {
   );
   // The Windows program rings by itself (desktop/src/alarms.js).
   if (alarm.playOn === "computer" || alarm.playOn === "voice") return { alarm, computerOnly: true };
-  const own = alarm.sound ? { key: alarm.sound, link: soundLink(alarm.sound) } : null;
-  return { alarm, camera, own, account: camera && (await imouAccount().catch(() => null)) };
+  const wav = alarm.playOn === "cloud" ? (await soundFile(alarm.sound)) || (await soundFile("siren")) : null;
+  const own = alarm.sound && !wav ? { key: alarm.sound, link: soundLink(alarm.sound) } : null;
+  return { alarm, camera, own, wav, account: camera && (await imouAccount().catch(() => null)) };
 }
 
 async function fire(code, id, key) {
@@ -81,7 +84,15 @@ async function fire(code, id, key) {
   let result = "ক্যামেরা বা Imou অ্যাকাউন্ট চালু নেই";
   for (let n = 1; job.account && n <= TRIES; n++) {
     try {
-      note = await ring(job.account, job.camera.imouDeviceId, job.camera.imouChannelId || "0", job.alarm.seconds, job.own);
+      const where = [job.account, job.camera.imouDeviceId, job.camera.imouChannelId || "0"];
+      if (job.wav && n < TRIES) {
+        const { done } = await speak(...where, job.wav, job.alarm.seconds);
+        done.catch((e) => console.error(`[camera-alarm] ${code || "main"} #${id} cut short:`, e.message));
+      } else {
+        // The camera does not take our sound: its siren is better than silence.
+        const why = await ring(...where, job.alarm.seconds, job.own);
+        note = job.wav ? result : why;
+      }
       result = "";
       break;
     } catch (e) {

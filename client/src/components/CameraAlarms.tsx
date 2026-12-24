@@ -66,7 +66,8 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
   useEffect(() => () => player.current?.pause(), []);
 
   const onCamera = form.playOn === "camera" || form.playOn === "both"; // rung by the server
-  const onComputer = form.playOn !== "camera"; // rung by the Windows program
+  const byCloud = form.playOn === "cloud"; // our sound, sent by the server
+  const onComputer = !byCloud && form.playOn !== "camera"; // rung by the Windows program
   const byVoice = form.playOn === "voice";
   const camera = cameras.find((cam) => cam.id === form.cameraId);
   const canSay = !!desktopAlarms()?.say;
@@ -130,7 +131,7 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
   };
 
   const soundNow = () => {
-    if (!window.confirm(byVoice ? c.voiceConfirm : c.sirenConfirm)) return;
+    if (!window.confirm(byVoice || byCloud ? c.voiceConfirm : c.sirenConfirm)) return;
     void act(async () => {
       if (byVoice) {
         const desktop = desktopAlarms();
@@ -141,16 +142,22 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
         if (why !== "") throw new Error(whyNot(why ?? "NO_ANSWER"));
         return;
       }
+      if (byCloud) return api.cameras.say(form.cameraId, { seconds: form.seconds, sound: form.sound });
       const { note: why } = await api.cameras.siren(form.cameraId, { on: true, seconds: form.seconds, sound: form.sound });
       if (why) setError(`${c.soundSirenInstead}: ${why}`);
-    }, (byVoice ? c.voiceStarted : c.sirenStarted).replace("{n}", String(form.seconds)));
+    }, (byVoice || byCloud ? c.voiceStarted : c.sirenStarted).replace("{n}", String(form.seconds)));
   };
 
   const stopAll = () => {
     player.current?.pause();
     void desktopAlarms()?.stop();
-    void act(async () => onCamera && api.cameras.siren(form.cameraId, { on: false }), c.sirenStopped);
+    void act(async () => (onCamera || byCloud) && api.cameras.siren(form.cameraId, { on: false }), c.sirenStopped);
   };
+
+  const loudest = () =>
+    act(async () => {
+      if (!(await api.cameras.loudest(form.cameraId)).done) throw new Error(c.volumeCannot);
+    }, c.volumeDone);
 
   const ringHere = (on: boolean) =>
     act(async () => {
@@ -217,6 +224,7 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
           <Field label={c.soundWhere}>
             <Select value={form.playOn} onChange={(e) => change({ playOn: e.target.value as CameraAlarmInput["playOn"] })}>
               <option value="camera">{c.onCamera}</option>
+              <option value="cloud">{c.onCloud}</option>
               <option value="voice">{c.onVoice}</option>
               <option value="computer">{c.onComputer}</option>
               <option value="both">{c.onBoth}</option>
@@ -264,10 +272,11 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
         {onCamera && form.sound && can[form.cameraId] === false && (
           <div className="alert alert--amber">
             {c.soundCameraCannot}{" "}
-            <Button onClick={() => change({ playOn: "voice" })}>{c.soundUseVoice}</Button>
+            <Button onClick={() => change({ playOn: "cloud" })}>{c.soundUseVoice}</Button>
           </div>
         )}
         {onCamera && form.sound && can[form.cameraId] && <p className="page-subtitle">{c.soundCameraCan}</p>}
+        {byCloud && <p className="page-subtitle">{c.cloudHint}</p>}
         {byVoice && <p className="page-subtitle">{canSay ? c.voiceHint : c.voiceElsewhere}</p>}
         {deviceId && reach?.id === deviceId && (reach.why ? <div className="alert alert--amber">{whyNot(reach.why)}</div> : <p className="page-subtitle">{c.voiceReady}</p>)}
         {onComputer && !byVoice && <p className="page-subtitle">{here ? c.onComputerHint : c.onComputerElsewhere}</p>}
@@ -306,9 +315,14 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
           </Button>
           {editingId && <Button onClick={reset}>{c.alarmCancel}</Button>}
           <Button onClick={() => listen(form.sound)}>{c.soundListen}</Button>
-          {(onCamera || canSay) && form.playOn !== "computer" && (
+          {(onCamera || byCloud || canSay) && form.playOn !== "computer" && (
             <Button variant="amber" disabled={busy} onClick={soundNow}>
               {c.sirenNow}
+            </Button>
+          )}
+          {form.playOn !== "computer" && (
+            <Button disabled={busy} onClick={loudest}>
+              {c.volumeFull}
             </Button>
           )}
           <Button variant="rose" onClick={stopAll}>
@@ -343,7 +357,7 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
               {soundName(a.sound)} ·{" "}
               {[
                 a.playOn !== "computer" && cameras.find((cam) => cam.id === a.cameraId)?.name,
-                a.playOn === "voice" ? c.viaComputer : a.playOn !== "camera" && c.onComputer,
+                a.playOn === "voice" ? c.viaComputer : a.playOn === "cloud" ? c.viaCloud : a.playOn !== "camera" && c.onComputer,
               ].filter(Boolean).join(" + ")}{" "}
               · {a.seconds}s
               {a.pauseFrom && ` · ${c.alarmPaused}: ${a.pauseFrom}${a.pauseTo ? ` – ${a.pauseTo}` : ""}`}
@@ -358,12 +372,12 @@ export function CameraAlarms({ cameras }: { cameras: Camera[] }) {
                 {c.voiceFailed} {whyNot(here.rang[a.id].why ?? "")}
               </div>
             )}
-            {(a.playOn === "camera" || a.playOn === "both") && a.lastNote && !a.lastError && (
+            {a.playOn !== "computer" && a.playOn !== "voice" && a.lastNote && !a.lastError && (
               <div className="alert alert--amber">
                 {c.soundSirenInstead}: {a.lastNote}
               </div>
             )}
-            {(a.playOn === "camera" || a.playOn === "both") && a.lastRunKey && !a.lastError && (
+            {a.playOn !== "computer" && a.playOn !== "voice" && a.lastRunKey && !a.lastError && (
               <div className="class-post__meta">
                 {c.alarmLast}: {a.lastRunKey}
               </div>

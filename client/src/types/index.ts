@@ -1124,7 +1124,7 @@ export interface CameraAlarm {
   /** "" = the siren, a ready sound (lib/alarmSounds.ts), or "s12" = AlarmSound 12 */
   sound: string;
   /** voice: the camera's loudspeaker, but the Windows program speaks through it */
-  playOn: "camera" | "computer" | "both" | "voice";
+  playOn: "camera" | "cloud" | "computer" | "both" | "voice";
   skipHolidays: boolean;
   pauseFrom: string;
   pauseTo: string;

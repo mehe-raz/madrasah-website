@@ -1078,7 +1078,7 @@ create table if not exists camera_alarms (
 );
 
 -- "sound": "" = the siren, "bell"/"chime"/"beep", or "s12" = alarm_sounds 12.
--- "playOn": camera, computer (the Windows program), both, or voice (the camera's
+-- "playOn": camera, cloud (our own sound, sent by the server), computer (the Windows program), both, or voice (the camera's
 -- loudspeaker, but the Windows program speaks through it). "lastNote": it rang,
 -- but not with the sound that was asked for.
 alter table camera_alarms add column if not exists sound text not null default '';

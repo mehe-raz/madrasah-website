@@ -228,6 +228,29 @@ const writeProperties = (account, deviceId, properties) => call(account, "v2/dev
 /** A service of the whole device, not of one channel. */
 const invoke = (account, deviceId, serviceId, inputData) => call(account, "v2/device.service.invoke", { deviceId, serviceId, inputData });
 
+const VOLUME = "audio.volume.level";
+
+/** The camera's own loudspeaker as loud as it goes; false if this model has no such setting. */
+async function loudest(account, deviceId) {
+  let now;
+  try {
+    now = (await readProperties(account, deviceId, [VOLUME]))[VOLUME];
+  } catch (e) {
+    if (["DV1019", "DV1026", "DV2001", "DV2003"].includes(e.code)) return false;
+    throw e;
+  }
+  // The top is 5, 3 or 2, by model; a number that is too high is refused.
+  for (const top of [5, 3, 2]) {
+    try {
+      await writeProperties(account, deviceId, { [VOLUME]: typeof now === "number" ? top : String(top) });
+      return true;
+    } catch (e) {
+      if (e.code !== "DV2004") throw e;
+    }
+  }
+  return false;
+}
+
 async function sirenService(account, deviceId, channelId, service, inputData) {
   try {
     await call(account, "v2/device.service.invoke", {
@@ -257,4 +280,4 @@ async function sirenOn(account, deviceId, channelId, seconds) {
 const sirenOff = (account, deviceId, channelId) => sirenService(account, deviceId, channelId, "stop", {});
 
 module.exports = {
-  takeCalls, readProperties, writeProperties, invoke, sirenOn, sirenOff, sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };
+  takeCalls, call, post, readProperties, writeProperties, invoke, loudest, sirenOn, sirenOff, sign, findRegion, listDevices, liveAddress, turn, ImouError, _tokens: tokens };
