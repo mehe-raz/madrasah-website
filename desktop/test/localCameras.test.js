@@ -131,12 +131,17 @@ test("from finding to watching, with the code kept encrypted", async () => {
     decryptString: (b) => flip(b).toString(),
   };
   const cameras = createLocalCameras({ store: createStore(file, safeStorage), port, askPort: port, hosts: ["127.0.0.1"] });
-  assert.deepEqual(await cameras.find("6C01TESTCAMERA1"), { here: true, ready: false });
-  assert.deepEqual(await cameras.find("6C01OTHERSERIAL"), { here: false, ready: false });
+  assert.deepEqual(await cameras.find("6C01TESTCAMERA1"), { here: true, ready: false, saved: false });
+  assert.deepEqual(await cameras.find("6C01OTHERSERIAL"), { here: false, ready: false, saved: false });
 
   cameras.saveCode("6C01TESTCAMERA1", "wrong");
   assert.deepEqual(await cameras.open({ deviceId: "6C01TESTCAMERA1", channel: 0, quality: "hd" }, () => {}), { error: "WRONG_CODE" });
-  assert.deepEqual(await cameras.find("6C01TESTCAMERA1"), { here: true, ready: false }, "asks for the code again");
+  assert.deepEqual(await cameras.find("6C01TESTCAMERA1"), { here: true, ready: false, saved: true }, "asks for the code again");
+  const tries = camera.log.filter((l) => l.login).length;
+  assert.deepEqual(await cameras.open({ deviceId: "6C01TESTCAMERA1", channel: 0, quality: "hd" }, () => {}), { error: "WRONG_CODE" });
+  assert.equal(camera.log.filter((l) => l.login).length, tries, "not sent to the camera again");
+  cameras.retryCode("6C01TESTCAMERA1");
+  assert.equal((await cameras.find("6C01TESTCAMERA1")).ready, true, "the code was kept");
 
   cameras.saveCode("6C01TESTCAMERA1", "SAFE1234");
   assert.ok(!fs.readFileSync(file).includes("SAFE1234"));
@@ -146,4 +151,20 @@ test("from finding to watching, with the code kept encrypted", async () => {
   assert.ok(got.length > 2 && got[0][0] === opened.id && got[0][1].key);
   camera.server.close();
   cameras.closeAll();
+});
+
+test("a code outlives an update, a crash and a damaged file", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "codes-")), "camera-codes.bin");
+  const lock = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from("L" + s), decryptString: (b) => b.toString().slice(1) };
+  const store = createStore(file, lock);
+  store.set("A", { code: "ONE" });
+  store.set("A", { host: "192.168.0.5" });
+  const written = fs.statSync(file).mtimeMs;
+  store.set("A", { host: "192.168.0.5" });
+  assert.equal(fs.statSync(file).mtimeMs, written, "nothing new, nothing written");
+  fs.writeFileSync(file, ""); // the program was ended while writing
+  const again = createStore(file, lock);
+  assert.equal(again.get("A").code, "ONE");
+  again.set("B", { host: "192.168.0.6" });
+  assert.equal(createStore(file, lock).get("A").code, "ONE", "the other camera's code is still there");
 });

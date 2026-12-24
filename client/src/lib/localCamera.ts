@@ -16,8 +16,10 @@ export interface LocalPicture {
 type LocalMessage = LocalPicture | { ended: true };
 
 export interface DesktopCamera {
-  find: (deviceId: string) => Promise<{ here: boolean; ready: boolean } | null>;
+  find: (deviceId: string) => Promise<{ here: boolean; ready: boolean; saved?: boolean } | null>;
   saveCode: (deviceId: string, code: string) => Promise<boolean>;
+  /** Uses the saved code once more after the camera refused it. From 1.2.2. */
+  retryCode?: (deviceId: string) => Promise<boolean>;
   open: (request: { deviceId: string; channel: string; quality: CameraQuality }) => Promise<{ id: number; codec: string } | { error: string } | null>;
   close: (id: number) => Promise<void>;
   onData: (listener: (id: number, message: LocalMessage) => void) => () => void;

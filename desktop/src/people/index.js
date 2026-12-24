@@ -70,7 +70,7 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
     const place = await network.find(deviceId);
     if (over()) return;
     if (!place.here) return later("NOT_FOUND");
-    if (!place.ready) return void (w.state = "NO_CODE");
+    if (!place.ready) return later(place.saved ? "WRONG_CODE" : "NO_CODE"); // until somebody enters it
     let first = true;
     const early = [];
     const opened = await network.open({ deviceId, channel: Number(channel) || 0, quality }, (_id, message) => {
@@ -82,7 +82,7 @@ function createRecognition({ people, cameraStore, startEngine, cameraOptions = {
       engine?.video(id, message);
       if (message.ended) later("NOT_FOUND");
     };
-    if (opened.error === "WRONG_CODE") return void (over() || (w.state = "WRONG_CODE")); // trying again would lock the camera
+    if (opened.error === "WRONG_CODE") return later("WRONG_CODE"); // not tried again before somebody enters it: that would lock the camera
     if (opened.error) return later("NOT_FOUND");
     if (over()) return network.close(opened.id);
     w.close = () => network.close(opened.id);

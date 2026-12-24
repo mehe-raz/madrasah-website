@@ -50,6 +50,7 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
   const [local, setLocal] = useState(false);
   const [why, setWhy] = useState(whyImou);
   const [code, setCode] = useState("");
+  const [savedCode, setSavedCode] = useState(false); // there is one, but the camera refused it
   // Only the newest press counts: a search takes a moment.
   const attempt = useRef(0);
   const [error, setError] = useState("");
@@ -89,7 +90,11 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
         setState("searching");
         const found = await camera.find(imouDeviceId);
         if (mine !== attempt.current) return;
-        if (found?.here && !found.ready) return setState("code");
+        if (found?.here && !found.ready) {
+          setSavedCode(!!found.saved);
+          if (found.saved) setError(c.localWrongCode);
+          return setState("code");
+        }
         return found?.here ? play(true) : play(false, "NOT_FOUND");
       }
     } catch {
@@ -99,13 +104,18 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
   };
 
   const saveCode = async () => {
-    await desktopCamera()?.saveCode(imouDeviceId, code.trim());
+    if (!(await desktopCamera()?.saveCode(imouDeviceId, code.trim()))) return setError(c.localCodeNotSaved);
     setCode("");
+    play(true);
+  };
+  const retryCode = async () => {
+    await desktopCamera()?.retryCode?.(imouDeviceId);
     play(true);
   };
 
   const localFailed = (reason: string) => {
     if (reason === "WRONG_CODE") {
+      setSavedCode(true);
       setError(c.localWrongCode);
       return setState("code");
     }
@@ -279,6 +289,7 @@ export function CameraFeed({ cameraId, name, location, active, source, imouDevic
               <Button variant="sky" solid disabled={!code.trim()} onClick={saveCode}>
                 {c.watch}
               </Button>
+              {savedCode && desktopCamera()?.retryCode && <Button onClick={retryCode}>{c.localRetryCode}</Button>}
               <Button onClick={() => play(false)}>{c.localUseImou}</Button>
             </div>
           </div>

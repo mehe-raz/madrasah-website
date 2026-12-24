@@ -60,6 +60,7 @@ function allowLocalCameras(fromSite) {
 
   forSite("camera:find", (_e, deviceId) => (isId(deviceId) ? cameras.find(deviceId) : null));
   forSite("camera:code", (_e, deviceId, code) => isId(deviceId) && typeof code === "string" && code.length <= 64 && cameras.saveCode(deviceId, code));
+  forSite("camera:retry", (_e, deviceId) => isId(deviceId) && cameras.retryCode(deviceId));
   forSite("camera:close", (_e, id) => cameras.close(id));
   forSite("camera:open", (event, { deviceId, channel, quality }) => {
     if (!isId(deviceId)) return null;

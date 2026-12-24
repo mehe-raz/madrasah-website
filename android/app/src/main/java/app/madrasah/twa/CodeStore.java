@@ -23,6 +23,15 @@ final class CodeStore {
         saved = context.getSharedPreferences("cameras", Context.MODE_PRIVATE);
     }
 
+    /** The camera refused the saved code: kept, but not sent again by itself. */
+    boolean refused(String deviceId) {
+        return saved.getBoolean("refused-" + deviceId, false);
+    }
+
+    void setRefused(String deviceId, boolean refused) {
+        saved.edit().putBoolean("refused-" + deviceId, refused).apply();
+    }
+
     /** Null when it is not known (or can no longer be read). */
     String code(String deviceId) {
         String text = saved.getString("code-" + deviceId, null);
@@ -38,10 +47,6 @@ final class CodeStore {
     }
 
     void saveCode(String deviceId, String code) {
-        if (code == null) {
-            saved.edit().remove("code-" + deviceId).apply();
-            return;
-        }
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key());
@@ -49,7 +54,7 @@ final class CodeStore {
             byte[] all = new byte[12 + secret.length];
             System.arraycopy(cipher.getIV(), 0, all, 0, 12);
             System.arraycopy(secret, 0, all, 12, secret.length);
-            saved.edit().putString("code-" + deviceId, Base64.encodeToString(all, Base64.NO_WRAP)).apply();
+            saved.edit().putString("code-" + deviceId, Base64.encodeToString(all, Base64.NO_WRAP)).remove("refused-" + deviceId).apply();
         } catch (Exception e) {
             // Not saved: the code is asked again next time. Never written readable.
         }

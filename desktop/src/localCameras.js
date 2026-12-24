@@ -106,24 +106,30 @@ function pick(cameras, deviceId) {
 
 /** The Safety Codes, encrypted by Windows for this user: { deviceId: { code, host } }. */
 function createStore(file, safeStorage) {
-  const readAll = () => {
+  const before = file + ".old";
+  const read = (from) => {
     try {
-      return JSON.parse(safeStorage.decryptString(fs.readFileSync(file)));
+      return JSON.parse(safeStorage.decryptString(fs.readFileSync(from)));
     } catch {
-      return {};
+      return null;
     }
   };
+  const readAll = () => read(file) ?? read(before) ?? {};
   const writeAll = (all) => {
     if (!safeStorage.isEncryptionAvailable()) return false;
-    fs.writeFileSync(file, safeStorage.encryptString(JSON.stringify(all)));
+    // Whole or not at all: an update may end the program at any moment.
+    fs.writeFileSync(file + ".new", safeStorage.encryptString(JSON.stringify(all)));
+    if (read(file)) fs.copyFileSync(file, before);
+    fs.renameSync(file + ".new", file);
     return true;
   };
   return {
     get: (deviceId) => readAll()[deviceId] || {},
     set: (deviceId, change) => {
       const all = readAll();
-      all[deviceId] = { ...all[deviceId], ...change };
-      return writeAll(all);
+      const now = { ...all[deviceId], ...change };
+      if (JSON.stringify(now) === JSON.stringify(all[deviceId])) return true;
+      return writeAll({ ...all, [deviceId]: now });
     },
   };
 }
@@ -140,15 +146,19 @@ function createLocalCameras({ store, port = PORT, askPort, hosts }) {
   };
 
   return {
-    /** Is it on this network, and is its code known? */
+    /** Is it on this network, and may its code be used? `saved`: there is one, but the camera refused it. */
     async find(deviceId) {
       const host = await hostOf(deviceId);
-      return { here: Boolean(host), ready: Boolean(host && store.get(deviceId).code) };
+      const { code, refused } = store.get(deviceId);
+      return { here: Boolean(host), ready: Boolean(host && code && !refused), saved: Boolean(code) };
     },
-    saveCode: (deviceId, code) => store.set(deviceId, { code }),
+    saveCode: (deviceId, code) => store.set(deviceId, { code, refused: false }),
+    /** A camera that is locked for a while refuses the right code too. */
+    retryCode: (deviceId) => store.set(deviceId, { refused: false }),
     async open({ deviceId, channel, quality }, send) {
-      const { code, host } = store.get(deviceId);
+      const { code, host, refused } = store.get(deviceId);
       if (!code || !host) return { error: "NO_ANSWER" };
+      if (refused) return { error: "WRONG_CODE" };
       const id = ++nextId;
       try {
         const session = await watch(
@@ -162,7 +172,7 @@ function createLocalCameras({ store, port = PORT, askPort, hosts }) {
         open.set(id, session.close);
         return { id, codec: session.codec };
       } catch (e) {
-        if (e.code === "WRONG_CODE") store.set(deviceId, { code: "" }); // ask again, do not repeat it
+        if (e.code === "WRONG_CODE") store.set(deviceId, { refused: true }); // kept, but not repeated by itself
         return { error: e.code || "NO_ANSWER" };
       }
     },

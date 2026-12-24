@@ -64,6 +64,7 @@ public class LocalCameraActivity extends Activity {
     private TextView message;
     private LinearLayout codeForm;
     private EditText codeInput;
+    private Button retryCode;
     private LinearLayout controls;
     /** Says that this is the free way: directly, without Imou. */
     private TextView freeBadge;
@@ -115,6 +116,10 @@ public class LocalCameraActivity extends Activity {
             askCode(null);
             return;
         }
+        if (codes.refused(deviceId)) {
+            askCode(getString(R.string.camera_wrong_code));
+            return;
+        }
         codeForm.setVisibility(View.GONE);
         show(getString(R.string.camera_loading));
         if (!surfaceReady) return; // surfaceCreated comes back here
@@ -150,7 +155,7 @@ public class LocalCameraActivity extends Activity {
         controls.setVisibility(View.GONE);
         freeBadge.setVisibility(View.GONE);
         if (wrongCode) {
-            codes.saveCode(deviceId, null); // not tried again: the camera locks after several wrong ones
+            codes.setRefused(deviceId, true); // not tried again by itself: the camera locks after several wrong ones
             askCode(getString(R.string.camera_wrong_code));
         } else {
             watchThroughImou("NO_VIDEO");
@@ -216,6 +221,7 @@ public class LocalCameraActivity extends Activity {
     private void askCode(String problem) {
         show(problem == null ? getString(R.string.camera_code_ask) : problem);
         codeInput.setText("");
+        retryCode.setVisibility(problem == null ? View.GONE : View.VISIBLE);
         codeForm.setVisibility(View.VISIBLE);
         codeInput.requestFocus();
     }
@@ -269,6 +275,11 @@ public class LocalCameraActivity extends Activity {
             codes.saveCode(deviceId, code);
             play();
         }));
+        retryCode = button(getString(R.string.camera_retry_code), v -> {
+            codes.setRefused(deviceId, false);
+            play();
+        });
+        codeForm.addView(retryCode);
         codeForm.addView(button(getString(R.string.camera_through_imou), v -> watchThroughImou("")));
         codeForm.setVisibility(View.GONE);
         middle.addView(codeForm);

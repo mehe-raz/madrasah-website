@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("madrasahDesktop", {
   camera: {
     find: (deviceId) => ipcRenderer.invoke("camera:find", deviceId),
     saveCode: (deviceId, code) => ipcRenderer.invoke("camera:code", deviceId, code),
+    retryCode: (deviceId) => ipcRenderer.invoke("camera:retry", deviceId),
     open: (request) => ipcRenderer.invoke("camera:open", request),
     close: (id) => ipcRenderer.invoke("camera:close", id),
     onData: (listener) => {

@@ -1614,8 +1614,8 @@ export const en = {
       CONNECTING: "Looking for the camera...",
       ON: "Running",
       NOT_FOUND: "The camera is not on this network. Trying again...",
-      NO_CODE: "First press \"Watch\" on the camera page and enter this camera's Safety Code, then stop and start here again.",
-      WRONG_CODE: "The Safety Code does not match. Enter the right one on the camera page, then stop and start here again.",
+      NO_CODE: "First press \"Watch\" on the camera page and enter this camera's Safety Code, it starts here by itself within half a minute.",
+      WRONG_CODE: "The Safety Code does not match. Enter the right one on the camera page, it starts here by itself within half a minute.",
       CANNOT_DECODE: "This computer cannot read the camera's video. Set it to H.264 in the Imou app.",
     },
     took: "takes {ms} ms",
@@ -1849,7 +1849,9 @@ export const en = {
     // A camera on this network (lib/localCamera.ts)
     localSearching: "Looking for the camera on this network...",
     localCodeLabel: "The camera is on this network. Enter the Safety Code printed on it, once",
-    localWrongCode: "The Safety Code is not right. The camera locks for a while after several wrong tries, so check it",
+    localWrongCode: "The camera refused the code. It may be wrong, or the camera is locked for a while after several wrong tries",
+    localRetryCode: "Try the saved code again",
+    localCodeNotSaved: "Windows could not keep the code. Close the program, open it and enter it again",
     localUseImou: "Watch through Imou",
     // Which way the video comes, shown above it
     routeDirect: "✓ Free: directly from this network",
