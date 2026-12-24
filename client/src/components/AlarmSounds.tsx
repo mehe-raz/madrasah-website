@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { MAX_SECONDS, soundToWav, toBase64 } from "../lib/alarmSounds";
+import { MAX_SECONDS, cutSound, readSound, toBase64 } from "../lib/alarmSounds";
 import { useLanguage } from "../context/AppSettingsContext";
 import { Button, Card, Field, Input } from "./ui";
 import type { AlarmSound } from "../types";
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 interface Props {
   sounds: AlarmSound[];
@@ -18,7 +20,7 @@ export function AlarmSounds({ sounds, onListen, onChange }: Props) {
   const { t, tr } = useLanguage();
   const c = t.cameras;
   const [name, setName] = useState("");
-  const [ready, setReady] = useState<{ bytes: Uint8Array; url: string } | null>(null);
+  const [ready, setReady] = useState<{ sound: AudioBuffer; from: number; bytes: Uint8Array; url: string } | null>(null);
   const [left, setLeft] = useState<number | null>(null); // seconds, while recording
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -36,11 +38,16 @@ export function AlarmSounds({ sounds, onListen, onChange }: Props) {
   useEffect(() => () => recorder.current?.stream.getTracks().forEach((track) => track.stop()), []);
   useEffect(() => () => void (ready && URL.revokeObjectURL(ready.url)), [ready]);
 
+  /** Which 20 seconds of it are kept. */
+  const choose = (sound: AudioBuffer, from: number) => {
+    const bytes = cutSound(sound, from);
+    setReady({ sound, from, bytes, url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: "audio/wav" })) });
+  };
+
   const take = async (file: Blob) => {
     setError("");
     try {
-      const bytes = await soundToWav(file);
-      setReady({ bytes, url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: "audio/wav" })) });
+      choose(await readSound(file), 0);
     } catch {
       setError(c.soundUnreadable);
     }
@@ -117,6 +124,18 @@ export function AlarmSounds({ sounds, onListen, onChange }: Props) {
           />
         </Field>
       </div>
+      {ready && ready.sound.duration > MAX_SECONDS && (
+        <label className="ds-label camera-alarm__cut mt-18">
+          {tr("cameras.soundCut", { from: clock(ready.from), to: clock(ready.from + MAX_SECONDS), all: clock(ready.sound.duration) })}
+          <input
+            type="range"
+            min={0}
+            max={Math.floor(ready.sound.duration - MAX_SECONDS)}
+            value={ready.from}
+            onChange={(e) => choose(ready.sound, Number(e.target.value))}
+          />
+        </label>
+      )}
       {ready && <audio className="mt-18" controls src={ready.url} />}
       <div className="camera-alarm__days mt-18">
         {recording ? (

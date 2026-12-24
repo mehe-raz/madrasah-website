@@ -388,6 +388,12 @@ img {
   gap: 6px;
 }
 
+.camera-alarm__cut input {
+  display: block;
+  width: 100%;
+  height: 32px;
+}
+
 .camera-alarm__days {
   display: flex;
   flex-wrap: wrap;

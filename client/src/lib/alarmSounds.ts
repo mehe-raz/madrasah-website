@@ -54,21 +54,25 @@ function toWav(samples: Float32Array): Uint8Array {
   return bytes;
 }
 
-/** Any sound file or recording as WAV, cut after 20 seconds. Throws if it is no sound. */
-export async function soundToWav(file: Blob): Promise<Uint8Array> {
-  const context = new AudioContext();
-  try {
-    const sound = await context.decodeAudioData(await file.arrayBuffer());
-    const length = Math.ceil(Math.min(sound.duration, MAX_SECONDS) * RATE);
-    const out = new OfflineAudioContext(1, length, RATE);
-    const source = out.createBufferSource();
-    source.buffer = sound;
-    source.connect(out.destination);
-    source.start();
-    return toWav((await out.startRendering()).getChannelData(0));
-  } finally {
-    void context.close();
+/** Reads any sound file or recording. Throws if it is no sound. */
+export async function readSound(file: Blob): Promise<AudioBuffer> {
+  // The decoder also brings it to our rate, so a long file needs less memory.
+  return new OfflineAudioContext(1, 1, RATE).decodeAudioData(await file.arrayBuffer());
+}
+
+/** At most 20 seconds of it, from this second on, as WAV. */
+export function cutSound(sound: AudioBuffer, from = 0): Uint8Array {
+  const start = Math.round(from * RATE);
+  const length = Math.min(sound.length - start, MAX_SECONDS * RATE);
+  const out = new Float32Array(length);
+  for (let c = 0; c < sound.numberOfChannels; c++) {
+    const channel = sound.getChannelData(c);
+    for (let i = 0; i < length; i++) out[i] += channel[start + i] / sound.numberOfChannels;
   }
+  // Cut in the middle: fades away instead of breaking off.
+  const fade = start + length < sound.length ? RATE / 2 : 0;
+  for (let i = 0; i < fade; i++) out[length - 1 - i] *= i / fade;
+  return toWav(out);
 }
 
 export function toBase64(bytes: Uint8Array): string {
